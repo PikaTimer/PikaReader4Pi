@@ -12,15 +12,18 @@ a local [PikaReader](https://github.com/PikaTimer/PikaReader) instance
 * Active piezo buzzer for audible feedback
 
 ## Installation: 
-* Setup Raspberry Pi (Instructions TBD)
+* Setup Raspberry Pi (Raspberry Pi OS Trixie or newer)
 * Install/Configure [PikaReader](https://github.com/PikaTimer/PikaReader) 1.0 or newer
 * Install PikaReader4Pi
 * Run the PikaReader4Pi.py script and then review the config file at ~/.PikaReader4Pi.cfg to update the GPIO and OS commands as needed
+  (GPIO pins are physical header pin numbers unless you set `pin_numbering = "bcm"`)
 * Setup systemd to auto-start PikaReader4Pi upon boot
+
+see the wiki pages at https://github.com/PikaTimer/PikaReader4Pi/wiki for more details.
 
 ## Usage:
 * Press reading button to start reader
-* Press and hold the reading button for 3+ seconds to stop the reader
+* Press and hold the reading button for 2 seconds to stop the reader (it beeps when you can let go)
 * Press the trigger button to create a 'trigger' in the chip feed
 
 ## Future Features:
@@ -35,7 +38,8 @@ a local [PikaReader](https://github.com/PikaTimer/PikaReader) instance
 * json
 * datetime 
 * os
-* RPi.GPIO (via lgpio)
+* lgpio (python3-lgpio)
+* smbus2
 * threading 
 * requests
 * numpy

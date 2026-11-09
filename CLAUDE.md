@@ -1,0 +1,123 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project overview
+
+PikaReader4Pi is a single-process Python app that gives a Raspberry Pi a physical UI (buttons, a 20x4 I2C LCD, an LED, a piezo buzzer, and an INA237 battery monitor) for a local [PikaReader](https://github.com/PikaTimer/PikaReader) RFID race-timing instance. It talks to PikaReader only over HTTP and a websocket on localhost. Licensed GPLv3.
+
+## Running / checking
+
+There is no build system, test suite, linter config, or requirements file.
+
+- Run (only works on the Pi with the hardware attached): `python3 PikaReader4Pi.py`
+- The first run writes `~/.PikaReader4Pi.cfg` (TOML) with defaults. On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
+- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `numpy` and `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Gpio.py Display.py LCD2004.py`
+- To run it off-device, put fake `smbus2` and `lgpio` modules on `PYTHONPATH`.
+  - The useful kind of fake `smbus2` decodes the PCF8574/HD44780 byte stream into a screen and records a timestamp per character.
+  - The useful kind of fake `lgpio` delivers injected edges (with bounce) from one dispatch thread with CLOCK_MONOTONIC ns timestamps, like the real one.
+  - Also point the config's commands at stubs, e.g. `ntp_stratum = "echo 1"` and `start_cmd` = a fake PikaReader that serves HTTP plus `/events` on one port.
+  - Set `HOME` to a scratch directory so the real `~/.PikaReader4Pi.cfg` is never touched.
+- The target is Raspberry Pi OS Trixie. The code needs Python 3.12+: it uses f-strings with nested same-type quotes such as `f"ws://localhost:{CONFIG["PikaReader"]["port"]}/events"` (PEP 701), plus `match` statements.
+- Runtime dependencies: `websockets`, `requests`, `numpy`, `tomlkit`, `smbus2`, `lgpio` (`python3-lgpio`). RPi.GPIO is not used; on Trixie it only exists as the rpi-lgpio shim. The commands in the config also expect `chronyc` and `gpscsv` (gpsd) on the system.
+
+## Files
+
+- `PikaReader4Pi.py`: the application.
+- `Display.py`: the only code that talks to the LCD (see below). It must be deployed alongside the main script.
+- `Gpio.py`: the buttons, LED and buzzer on native lgpio (see "GPIO" below). It must also be deployed alongside the main script.
+- `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
+- `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
+  - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
+  - `Mercury.py` is an early draft that drives a ThingMagic reader directly through the `mercury` library. It does not currently parse because it has a bare `TODO:` block at the top.
+
+## Display architecture (`Display.py`)
+
+- **One writer thread** owns the LCD.
+  - Everything else calls `lcd_write(x, y, text)` (which is `display.put`), `show_message(line2, line3)` (which is `display.transient`), or `display.clear()`.
+  - These only update an in-memory desired screen and return immediately. Never call `LCD2004` from other threads.
+- **Only changed characters are sent.** The writer diffs the desired screen against `actual`, its model of what the LCD shows.
+  - Every 10 s it repaints everything; on every 6th repaint it also re-syncs the controller's 4-bit mode.
+  - On an I2C `OSError` it backs off and re-initialises the LCD, including reloading the glyphs.
+- **Transient messages are an overlay** on rows 2–3. `put()` keeps updating the rows underneath, and the latest content reappears when the message expires.
+- **The writer owns the clock field** (`display.set_clock(...)`) and changes it exactly on the wall-clock second, so GPS/PPS-synced units change digits together on video. Each second:
+  1. No other write starts unless it will finish 30 ms (`GUARD`) before the boundary.
+  2. The cursor is parked on the right-most digit that will change.
+  3. The writer sleeps in shrinking steps, then spins for the last 2 ms.
+  4. It sends that one character, then any other changed digits.
+
+  The time from each boundary to the end of that write is logged every 10 minutes (p50 / p99 / max).
+- **Keep work off the second boundary.**
+  - Periodic jobs run at mid-second via `sleep_until(0.5, period)`: the battery poll, the 10 s IP/NTP refresh, and the time-sync checks. Spawning subprocesses or using the shared I2C bus right on the second delays the clock write.
+  - `sys.setswitchinterval(0.001)` limits how long the writer waits for the GIL.
+  - Busy loops elsewhere must sleep.
+
+## GPIO (`Gpio.py`)
+
+- **Native lgpio, not RPi.GPIO.** Trixie's RPi.GPIO is the rpi-lgpio shim, which has two problems:
+  - It turns `bouncetime` into lgpio's debounce, which reports an edge only after no further edge for `bouncetime`. With the old `RISING` / 500 ms settings the trigger arrived about 0.5 s late, start needed a hold of more than 0.5 s, and stop needed about 2.5 s.
+  - It drops each edge's level and kernel timestamp.
+- **Buttons** claim `BOTH_EDGES` with `SET_PULL_UP` and **no lgpio debounce**. Debouncing works on the kernel timestamps (CLOCK_MONOTONIC ns, converted by `_to_mono`):
+  - A press counts from its *first* edge, once the line is still low 10 ms later (re-checked while it's still bouncing).
+  - A release counts once the line has been high for 30 ms.
+  - `Press.time` is the real press time, and `Press.held_for(secs)` is exact. It also works for a press that is handled late.
+- **Handlers run on a worker thread per button.** `Button._edge` runs on lgpio's single callback thread, which serves every pin. It only records state, and it must never raise: an exception there stops lgpio delivering edges.
+- **Pin numbering:** `BOARD_TO_BCM` maps physical pins to BCM. `find_gpiochip()` picks the header's chip (RP1 on a Pi 5, BCM2711/2835 on older models) from sysfs.
+- **Outputs:** the LED and buzzer use `Output.write()`. The buzzer at volume < 100 uses lgpio software PWM (`tx_pwm`).
+- **Shutdown:** `gpio.close()` sets the outputs low and frees every line.
+
+## Architecture of `PikaReader4Pi.py`
+
+### Startup sequence (`__main__`)
+
+1. **Display, then config**:
+   - The display starts first, so a config error can be shown on it as "Config Error", followed by exit 1.
+   - `load_config()` builds the defaults from `create_default_config()` and merges any missing tables/keys into the user's existing `~/.PikaReader4Pi.cfg`, keeping their comments (tomlkit). **To add a config option, add it to `create_default_config()`.** Existing installs pick it up automatically on the next run.
+2. **GPIO** (`init_gpio()`): config pins are physical header pins, or BCM numbers if `GPIO.pin_numbering = "bcm"`. A bad pin is shown as "GPIO Error" on the LCD, followed by exit 1.
+3. **Time-sync wait**: `timesync_check()` runs at mid-second until the NTP stratum has been > 0 five times. Meanwhile the Display clock shows the date and time on row 2. `trigger_button.on_press = timecheck_abort` lets the trigger skip the wait.
+4. **Launch PikaReader**: `subprocess.Popen(start_cmd)` in its own session, with output going to `PikaReader.console_log`. On exit, `PikaReader.stop_cmd` runs (default `pkill java`).
+5. **Buttons** (`Button.on_press` handlers, which receive a `Press`):
+   - `reading_button_pressed` decides start or stop when the press begins. It then calls `press.held_for(START_HOLD_SECS)` (0.1 s) or `press.held_for(STOP_HOLD_SECS)` (2 s), which act as soon as the hold is reached.
+   - `trigger_button_pressed` sends `/trigger` before anything else, because PikaReader timestamps the trigger on receipt. The beep runs on its own thread. It logs how many ms after the press the request was sent.
+6. **Threads** (daemon):
+   - `websocket_monitor`: an asyncio loop on `ws://localhost:{port}/events`. Errors in a single message are logged and skipped; only connection errors cause a reconnect (after 5 s). Read beeps are rate-limited (`BEEP_MIN_INTERVAL`).
+   - `battery_monitor_thread`: polls the INA237 every 2 s and survives I2C errors (shows `BAT:ERR` and re-initialises the INA237).
+7. **Main loop**: refreshes the IP address and the NTP indicator every 10 s. It does not draw the clock.
+
+Shell commands go through `run_int()`. It applies a timeout, kills the whole process group on timeout, and returns `None` on any failure. `pika_get()` wraps the HTTP calls with a 3 s timeout and returns `None` on failure.
+
+### PikaReader interface
+
+- HTTP `GET /start`, `/stop`, `/trigger`. `/trigger` returns JSON with a `timestamp` field.
+- Websocket `/events` sends JSON messages:
+  - `type: "READ"`: beeps at `Buzzer.read_vol`.
+  - `type: "STATUS"` (`handle_status()`): has a `reading` bool, `unitID`, `readers[]` (`connected`, `portStatus`, `name`), `readerPortStats[name]` (`status[]`, `readStrength[]`; may be missing for a reader that just connected), `totalReads`, and `lastChipRead`.
+- Battery status goes the other way, from this app to PikaReader: `{"BATTERY": pct, "RUNTIME_REMAINING": "H:MM"}` is written atomically every 2 s to `Battery.status_file` (default `/tmp/pikareader.status`).
+
+### LCD layout (20 cols x 4 rows)
+
+Several threads write to fixed regions. Keep new output inside its region and pad it to the region's width so it overwrites stale characters. `put()` drops text past column 19.
+
+- Row 0: `update_header()` puts the unit ID on the left and the IP address right-aligned. The IP gets the room it needs, up to 15 characters.
+- Row 1:
+  - `BAT:nnn%`, `ETA:H:MM` or `BAT:ERR` at cols 0–7.
+  - Sync indicator at col 11: `G` stratum 1/GPS, `N` network NTP, `L` local clock (stratum 8), `X` no sync, `?` unknown.
+  - Clock `HH:MM:SS` in cols 12–19, owned by the Display writer.
+- Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled).
+- Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−30 onto glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
+- `set_reading_status()` blanks rows 2–3 when the mode changes.
+
+### Battery estimation
+
+- INA237 at I2C `0x40` on bus 1, which is shared with the LCD; 15 mΩ shunt. The INA237 is big-endian and SMBus word ops are little-endian, so **both reads and writes must byte-swap** (`read_word_ina237`, `init_ina237`).
+- Readings are smoothed with an EMA (α=0.1).
+- `estimate_remaining_capacity()` uses the module-level `VOLTAGE_POINTS` / `CAPACITY_POINTS` table for a **7S LiPo** (21.0–29.4V). The `Battery.type` config key exists but is not used yet.
+- Runtime remaining is computed from `Battery.capacity` (Wh) and the smoothed power draw. Below 0.05 W it shows `-:--`.
+
+## Known open work
+
+See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
+- Mode toggling with a long press of the trigger button (needs PikaReader support).
+- PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
+- Switching to Python `logging`.
+- Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
