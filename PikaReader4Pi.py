@@ -54,6 +54,7 @@ import threading
 import requests
 import tomlkit
 from pathlib import Path
+from urllib.parse import quote
 
 CONFIG = {}
 CONFIG_FILE =  Path("~/.PikaReader4Pi.cfg").expanduser()
@@ -85,6 +86,8 @@ def create_default_config():
     pikareader.add("port", 8080)
     pikareader.add("stop_cmd", tomlkit.item("pkill java").comment("Command run on exit to stop PikaReader"))
     pikareader.add("console_log", tomlkit.item("/tmp/PikaReader.console.log").comment("PikaReader's console output"))
+    pikareader.add("auto_restart", tomlkit.item(True).comment("Restart PikaReader if it exits or stops responding"))
+    pikareader.add("health_timeout", tomlkit.item(60).comment("Seconds without an HTTP answer before a hung PikaReader is restarted (0 = never)"))
     doc.add("PikaReader", pikareader)
 
     # Battery
@@ -159,6 +162,7 @@ time_synced = 0
 gps_lock = ''
 last_chip_read = ''
 read_count = 0
+reader_profile = None  # {"id": ..., "name": ...} of PikaReader's current reader profile, from its STATUS messages
 
 buzzer_lock = threading.Lock()
 
@@ -170,10 +174,23 @@ start_button = None
 trigger_button = None
 
 # Button handling
-START_HOLD_SECS = 0.1       # ignore bumps shorter than this
+START_MIN_SECS = 0.05       # ignore bumps shorter than this
+PROFILE_HOLD_SECS = 0.75    # while stopped: a shorter press starts the readers, a longer one picks the next profile
 STOP_HOLD_SECS = 2.0        # hold the reading button this long to stop the readers
 BEEP_MIN_INTERVAL = 0.12    # at most one read beep per this many seconds
 HTTP_TIMEOUT = 3            # seconds to wait for PikaReader to answer
+PROFILE_TIMEOUT = 35        # PUT /profile waits while every reader re-applies its settings (PikaReader allows 30 s)
+
+# PikaReader process supervision (pikareader_supervisor)
+pikareader_proc = None              # Popen of start_cmd; replaced on every restart
+pikareader_lock = threading.Lock()  # held while (re)starting, so shutdown can't race a restart
+shutting_down = threading.Event()   # set on exit: PikaReader is being stopped on purpose
+RESTART_DELAYS = (5, 10, 20, 40, 60)  # seconds before each restart in a row; the last one repeats
+STABLE_RUN_SECS = 300       # a run this long resets the restart backoff
+QUICK_EXIT_SECS = 5         # start_cmd exiting 0 sooner than this means java was put in the background
+HEALTH_GRACE_SECS = 90      # time for PikaReader to start up before its HTTP server is probed
+HEALTH_INTERVAL_SECS = 10   # how often to probe GET /status
+HEALTH_PROBE_TIMEOUT = 5    # seconds one probe may take
 
 # --- INA237 CONFIGURATION ---
 I2C_BUS = 1
@@ -509,6 +526,23 @@ def ema(average, value, alpha):
     return value if average is None else (alpha * value) + ((1 - alpha) * average)
 
 
+def profile_code(name):
+    """A short code for a reader profile: the first letter of each word ("Split Side Panels" -> "SSP")."""
+    return "".join(word[0] for word in str(name).split()).upper()[:6]
+
+
+def battery_field(bat_text, eta=None):
+    """Row 1, cols 0-7 cycle every 10 seconds: battery % for 6 s, runtime ETA for 2 s, reader profile for 2 s.
+    A slot with nothing to show (no ETA, or no profile known yet) shows the battery text instead."""
+    slot = int(time.time()) % 10
+    profile = reader_profile
+    if slot >= 8 and profile:
+        return f"P:{profile_code(profile['name']):<6}"
+    if 6 <= slot < 8 and eta:
+        return f"ETA:{eta}"
+    return bat_text
+
+
 def write_battery_status(status):
     # Write to a temp file and rename it, so PikaReader never reads a half-written file
     path = CONFIG["Battery"]["status_file"]
@@ -540,7 +574,7 @@ def battery_monitor_thread():
             failures += 1
             if failures == 1 or failures % 30 == 0:
                 print(f"Battery monitor: INA237 read failed ({failures}x): {ex}", flush=True)
-            lcd_write(0, 1, "BAT:ERR ")
+            lcd_write(0, 1, battery_field("BAT:ERR "))
             if bus is not None:
                 try:
                     bus.close()
@@ -565,8 +599,7 @@ def battery_monitor_thread():
             cap = estimate_remaining_capacity(avg_vbus)
             eta = estimate_remaining_time(cap, avg_power)
 
-            if int(time.time()) % 10 < 2: lcd_write(0,1, f"ETA:{eta}")
-            else: lcd_write(0,1, f"BAT:{cap:>3}%")
+            lcd_write(0, 1, battery_field(f"BAT:{cap:>3}%", eta))
 
             write_battery_status({"BATTERY":cap,"RUNTIME_REMAINING":eta})
         except Exception:
@@ -619,16 +652,20 @@ def pwr_map(rssi, position):
             return " "
 
 
-def pika_get(path):
-    """GET http://localhost:<port>/<path> from PikaReader. Returns the response, or None on any failure."""
+def pika_request(path, method="GET", timeout=HTTP_TIMEOUT, quiet=False):
+    """Send an HTTP request to http://localhost:<port>/<path> on PikaReader.
+    Returns the response, or None on any failure (including an error status).
+    quiet=True logs neither the response nor the failure (for the health probe)."""
     url = f"http://localhost:{CONFIG['PikaReader']['port']}/{path}"
     try:
-        response = requests.get(url, timeout=HTTP_TIMEOUT)
+        response = requests.request(method, url, timeout=timeout)
         response.raise_for_status()
     except requests.RequestException as ex:
-        print(f"PikaReader /{path} failed: {ex}", flush=True)
+        if not quiet:
+            print(f"PikaReader {method} /{path} failed: {ex}", flush=True)
         return None
-    print(response.text, flush=True)
+    if not quiet:
+        print(response.text, flush=True)
     return response
 
 
@@ -637,7 +674,7 @@ def trigger_button_pressed(press):
     # the trigger when it receives the request, so nothing may delay it: the beep runs on its own thread.
     beep_async()
     delay_ms = (time.monotonic() - press.time) * 1000
-    response = pika_get("trigger")
+    response = pika_request("trigger")
     print(f"Trigger Button Pressed! Request sent {delay_ms:.1f} ms after the press", flush=True)
     if response is None:
         show_message("Trigger Failed", "PikaReader Offline")
@@ -648,6 +685,31 @@ def trigger_button_pressed(press):
     except (ValueError, KeyError, IndexError, AttributeError, TypeError):
         timestamp = "?"
     show_message("Trigger Pressed", timestamp)
+
+
+def next_reader_profile():
+    """Switch PikaReader to the reader profile after the current one (wrapping round), and show it on rows 2-3."""
+    response = pika_request("profiles")
+    if response is None:
+        show_message("PikaReader", "Not Responding")
+        return
+    try:
+        data = response.json()
+        profiles = [p for p in data["profiles"] if p.get("id") and p.get("name")]
+        ids = [p["id"] for p in profiles]
+        current = data.get("current")
+        target = profiles[(ids.index(current) + 1) % len(profiles)] if current in ids else profiles[0]
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        print(f"Unexpected /profiles response: {response.text[:200]}", flush=True)
+        show_message("Profiles", "Not Available")
+        return
+
+    # Show the new profile straight away: PikaReader only answers once every reader has re-applied its settings
+    print(f"Changing reader profile from {current} to {target['id']}...", flush=True)
+    show_message("Profile:", target["name"])
+    if pika_request(f"profile/{quote(target['id'], safe='')}", "PUT", PROFILE_TIMEOUT) is None:
+        show_message("Profile Change", "Failed")
+
 
 def reading_button_pressed(press):
     global read_count
@@ -662,20 +724,27 @@ def reading_button_pressed(press):
             do_beep()
             print("Stopping Readers...", flush=True)
             show_message("Stopping", "Readers...")
-            if pika_get("stop") is None:
+            if pika_request("stop") is None:
                 show_message("PikaReader", "Not Responding")
 
             read_count = 0
             last_chip_read = ""
 
     else:
-        # Start if the button is held down for at least START_HOLD_SECS
-        # prevents random bumps from starting the unit
-        if press.held_for(START_HOLD_SECS):
+        # Ignore bumps shorter than START_MIN_SECS, so they can't start the unit
+        if not press.held_for(START_MIN_SECS):
+            return
+
+        if press.held_for(PROFILE_HOLD_SECS):
+            # Long press: on to the next reader profile (the beep says it's OK to let go)
+            do_beep()
+            next_reader_profile()
+        else:
+            # Short press, released before PROFILE_HOLD_SECS: start reading
             do_beep()
             print("Starting Readers...", flush=True)
             show_message("Starting", "Readers...")
-            if pika_get("start") is None:
+            if pika_request("start") is None:
                 show_message("PikaReader", "Not Responding")
 
 
@@ -688,6 +757,7 @@ def port_char(status):
 def handle_status(event):
     global last_chip_read
     global read_count
+    global reader_profile
 
     reading = bool(event.get("reading"))
     if reading_status != reading:
@@ -695,6 +765,10 @@ def handle_status(event):
 
     if "unitID" in event:
         update_header(unit_id=event["unitID"])
+
+    profile = event.get("profile")
+    if isinstance(profile, dict) and profile.get("name"):
+        reader_profile = {"id": profile.get("id"), "name": str(profile["name"])}
 
     readers = event.get("readers", [])
 
@@ -708,6 +782,9 @@ def handle_status(event):
                     line = f"R{i + 1} READY ANT: " + "".join(port_char(s) for s in r.get("portStatus", {}).values())
                 else:
                     line = f"R{i + 1} Connecting..."
+            elif i == 1 and len(readers) == 1 and reader_profile:
+                # A lone reader leaves row 3 free for the reader profile
+                line = reader_profile["name"]
 
             lcd_write(0, i + 2, f"{line:20}")
         return
@@ -755,6 +832,7 @@ def handle_status(event):
 
 
 async def ws_status_monitor():
+    global reader_profile
     uri = f"ws://localhost:{CONFIG["PikaReader"]["port"]}/events"
     loop = asyncio.get_running_loop()
     last_beep = 0.0
@@ -788,6 +866,7 @@ async def ws_status_monitor():
         except Exception as ex:
             print(f"Exception: {ex}", flush=True)
             print("Connection lost. Reconnecting in 5 seconds...", flush=True)
+            reader_profile = None  # don't show a profile PikaReader may no longer be using
             await asyncio.sleep(5)
 
 
@@ -795,10 +874,16 @@ def websocket_monitor():
     asyncio.run(ws_status_monitor())
 
 
-def start_pikareader():
+def start_pikareader(restart_note=None):
+    """Run start_cmd in its own session (so its whole process group can be killed) with its output in console_log.
+    A first start truncates the log. A restart appends to it after a banner, so the crash's output is kept."""
     log_path = CONFIG["PikaReader"]["console_log"]
     try:
-        log = open(log_path, "w")
+        log = open(log_path, "w" if restart_note is None else "a")
+        if restart_note is not None:
+            log.write(f"\n==== PikaReader4Pi restarting PikaReader at {datetime.now():%Y-%m-%d %H:%M:%S}"
+                      f" ({restart_note}) ====\n\n")
+            log.flush()
     except OSError as ex:
         print(f"Can't write {log_path} ({ex}); discarding PikaReader's console output", flush=True)
         log = subprocess.DEVNULL
@@ -809,6 +894,131 @@ def start_pikareader():
     finally:
         if log is not subprocess.DEVNULL:
             log.close()  # PikaReader has its own copy
+
+
+def exit_reason(rc):
+    """Describe start_cmd's exit status. With `exec java` in the launcher, it is the JVM's own status
+    (a negative code is the signal that killed it; 128+n is the same, reported through a shell)."""
+    if rc == 3:
+        return "exit code 3: OutOfMemoryError (-XX:+ExitOnOutOfMemoryError)"
+    sig = -rc if rc < 0 else rc - 128 if 128 < rc < 160 else None
+    if sig is None:
+        return f"exit code {rc}"
+    try:
+        name = signal.Signals(sig).name
+    except ValueError:
+        name = f"signal {sig}"
+    if sig == signal.SIGKILL:
+        return f"killed by {name} (the kernel OOM killer? see dmesg)"
+    if sig == signal.SIGABRT:
+        return f"killed by {name} (JVM crash: look for an hs_err_pid*.log file)"
+    return f"killed by {name}"
+
+
+def pikareader_group_alive(proc):
+    """True while anything in PikaReader's process group (its session, from start_new_session) still runs."""
+    proc.poll()  # reap our own child, so its zombie doesn't count as alive
+    try:
+        os.killpg(proc.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def kill_pikareader(proc):
+    """Kill PikaReader's whole process group: SIGTERM, then SIGKILL if it hasn't gone after 10 s.
+    Only our own JVM is hit, unlike stop_cmd's default `pkill java`."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            if not pikareader_group_alive(proc):
+                return
+            time.sleep(0.2)
+    print("PikaReader's process group is still there after SIGKILL", flush=True)
+
+
+def pikareader_supervisor():
+    """Restart PikaReader if it exits (an OutOfMemoryError with -XX:+ExitOnOutOfMemoryError, the kernel
+    OOM killer, a JVM crash) or stops answering HTTP for health_timeout seconds.
+    Runs at mid-second so probes and restarts never compete with the clock write."""
+    global pikareader_proc
+    health_timeout = CONFIG["PikaReader"]["health_timeout"]
+    proc = pikareader_proc
+    started = time.monotonic()
+    next_probe = started + HEALTH_GRACE_SECS
+    failing_since = None    # when the HTTP probe started failing
+    watch_only = False      # start_cmd returned straight away, so java can only be watched over HTTP
+    restarts = 0            # restarts in a row, without a stable run between them
+
+    while True:
+        sleep_until(0.5, 2)
+        if shutting_down.is_set():
+            return
+        now = time.monotonic()
+
+        rc = None if watch_only else proc.poll()
+        if rc is not None:
+            if rc == 0 and now - started < QUICK_EXIT_SECS:
+                print("PikaReader's start_cmd returned straight away: is java started in the background (&)? "
+                      "Use `exec java ...` in the launcher. Until then a crash is only noticed when "
+                      "HTTP stops answering.", flush=True)
+                watch_only = True
+                continue
+            reason = exit_reason(rc)
+            print(f"PikaReader exited after {now - started:.0f} s: {reason}. "
+                  f"See {CONFIG['PikaReader']['console_log']}", flush=True)
+            headline = "PikaReader Crashed"
+
+        else:
+            if health_timeout <= 0 or now < next_probe:
+                continue
+            ok = pika_request("status", timeout=HEALTH_PROBE_TIMEOUT, quiet=True) is not None
+            next_probe = time.monotonic() + HEALTH_INTERVAL_SECS
+            if ok:
+                if failing_since is not None:
+                    print(f"PikaReader is answering again after {now - failing_since:.0f} s", flush=True)
+                failing_since = None
+                continue
+            if failing_since is None:
+                failing_since = now
+                print("PikaReader is not answering HTTP", flush=True)
+            if now - failing_since < health_timeout:
+                continue
+            reason = f"not answering HTTP for {now - failing_since:.0f} s"
+            print(f"PikaReader is hung ({reason}); killing it", flush=True)
+            headline = "PikaReader Hung"
+
+        if not CONFIG["PikaReader"]["auto_restart"]:
+            print("auto_restart is off; leaving PikaReader stopped", flush=True)
+            show_message(headline, "Not Restarting", secs=30)
+            return
+
+        # Clear out anything left in its process group (the hung JVM, or a child of the launcher) so the port is free
+        kill_pikareader(proc)
+
+        restarts = 1 if now - started >= STABLE_RUN_SECS else restarts + 1
+        delay = RESTART_DELAYS[min(restarts, len(RESTART_DELAYS)) - 1]
+        print(f"Restarting PikaReader in {delay} s (restart {restarts} in a row)", flush=True)
+        show_message("PikaReader Crash Loop" if restarts >= 3 else headline, f"Restart in {delay}s", secs=delay)
+        if shutting_down.wait(delay):
+            return
+        sleep_until(0.5)
+
+        with pikareader_lock:
+            if shutting_down.is_set():
+                return
+            proc = pikareader_proc = start_pikareader(f"restart {restarts} after {reason}")
+        print("Restarted PikaReader", flush=True)
+        started = time.monotonic()
+        next_probe = started + HEALTH_GRACE_SECS
+        failing_since = None
+        watch_only = False
 
 
 def stop_pikareader():
@@ -829,7 +1039,7 @@ if __name__ == "__main__":
     #
     # Start the display, then load the config file
     # Wait for a time sync
-    # Start the pikatimer java service
+    # Start the pikatimer java service, and a thread that restarts it if it crashes or hangs
     # Start the background thread to listen for button pushes
     # Start the background thread to monitor the websocket for PikaReader
     # Start the background thread to monitor the battery
@@ -864,7 +1074,6 @@ if __name__ == "__main__":
         if gpio is not None:
             gpio.close()
         sys.exit(1)
-    pikareader = None
 
     try:
         ###
@@ -890,12 +1099,12 @@ if __name__ == "__main__":
         clear_lcd()
         lcd_write(0,1,"Starting".center(20))
         lcd_write(0,2,"PikaReader... ".center(20))
-        pikareader = start_pikareader()
+        with pikareader_lock:
+            pikareader_proc = start_pikareader()
         print("Started PikaReader!", flush=True)
+        # Watches PikaReader from now on: restarts it if it exits or hangs
+        threading.Thread(target=pikareader_supervisor, daemon=True).start()
         time.sleep(2)
-        if pikareader.poll() not in (None, 0):
-            print(f"PikaReader start command exited with code {pikareader.returncode}; "
-                  f"see {CONFIG['PikaReader']['console_log']}", flush=True)
         clear_lcd()
 
         ###
@@ -944,8 +1153,11 @@ if __name__ == "__main__":
 
     finally:
         print("Cleanup...", flush=True)
-        if pikareader is not None:
-            stop_pikareader()
+        # Stop the supervisor restarting PikaReader, and wait for any restart already under way
+        shutting_down.set()
+        with pikareader_lock:
+            if pikareader_proc is not None:
+                stop_pikareader()
         display.final({1: "Goodbye!".center(20)})
         gpio.close()  # LED and buzzer off, all lines released
         print("Goodbye!", flush=True)

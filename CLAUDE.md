@@ -75,23 +75,34 @@ There is no build system, test suite, linter config, or requirements file.
    - `load_config()` builds the defaults from `create_default_config()` and merges any missing tables/keys into the user's existing `~/.PikaReader4Pi.cfg`, keeping their comments (tomlkit). **To add a config option, add it to `create_default_config()`.** Existing installs pick it up automatically on the next run.
 2. **GPIO** (`init_gpio()`): config pins are physical header pins, or BCM numbers if `GPIO.pin_numbering = "bcm"`. A bad pin is shown as "GPIO Error" on the LCD, followed by exit 1.
 3. **Time-sync wait**: `timesync_check()` runs at mid-second until the NTP stratum has been > 0 five times. Meanwhile the Display clock shows the date and time on row 2. `trigger_button.on_press = timecheck_abort` lets the trigger skip the wait.
-4. **Launch PikaReader**: `subprocess.Popen(start_cmd)` in its own session, with output going to `PikaReader.console_log`. On exit, `PikaReader.stop_cmd` runs (default `pkill java`).
+4. **Launch PikaReader**: `start_pikareader()` runs `subprocess.Popen(start_cmd)` in its own session (so `killpg` reaches the JVM), with output going to `PikaReader.console_log`. Then the `pikareader_supervisor` thread starts (see Threads). On exit, `shutting_down` is set under `pikareader_lock` (so no restart can race it), then `PikaReader.stop_cmd` runs (default `pkill java`).
 5. **Buttons** (`Button.on_press` handlers, which receive a `Press`):
-   - `reading_button_pressed` decides start or stop when the press begins. It then calls `press.held_for(START_HOLD_SECS)` (0.1 s) or `press.held_for(STOP_HOLD_SECS)` (2 s), which act as soon as the hold is reached.
+   - `reading_button_pressed` decides what a press does from the reading state when the press begins.
+     - While reading: `press.held_for(STOP_HOLD_SECS)` (2 s) stops the readers as soon as the hold is reached.
+     - While stopped: a press shorter than `START_MIN_SECS` (50 ms) is ignored. Released before `PROFILE_HOLD_SECS` (0.75 s), it starts the readers on release. Held to 0.75 s, it beeps and calls `next_reader_profile()`, one step per press.
+   - `next_reader_profile()` reads `GET /profiles`, picks the profile after `current` (wrapping round), shows "Profile:" plus its name, and sends `PUT /profile/<id>`. That PUT can block for up to 30 s while the readers reconfigure (`PROFILE_TIMEOUT`); presses made meanwhile queue on the button's worker thread.
    - `trigger_button_pressed` sends `/trigger` before anything else, because PikaReader timestamps the trigger on receipt. The beep runs on its own thread. It logs how many ms after the press the request was sent.
 6. **Threads** (daemon):
    - `websocket_monitor`: an asyncio loop on `ws://localhost:{port}/events`. Errors in a single message are logged and skipped; only connection errors cause a reconnect (after 5 s). Read beeps are rate-limited (`BEEP_MIN_INTERVAL`).
    - `battery_monitor_thread`: polls the INA237 every 2 s and survives I2C errors (shows `BAT:ERR` and re-initialises the INA237).
+   - `pikareader_supervisor`: every 2 s at mid-second, checks whether start_cmd has exited, and after a 90 s grace period probes `GET /status` every 10 s (`pika_request(..., quiet=True)`).
+     - On an exit (`exit_reason()` decodes it: 3 = OutOfMemoryError via `-XX:+ExitOnOutOfMemoryError`, SIGKILL = probably the kernel OOM killer), or no HTTP answer for `PikaReader.health_timeout` s (default 60), it kills the process group (`kill_pikareader()`: SIGTERM, then SIGKILL), waits 5/10/20/40/60 s (reset by a 5-minute run), and calls `start_pikareader(restart_note)`, which appends to the console log after a banner.
+     - This relies on the launcher running `exec java ...` in the foreground. If start_cmd exits 0 within 5 s (java put in the background with `&`), it logs a warning and only the HTTP probe can catch a crash.
+     - `PikaReader.auto_restart = false` makes it report the crash and stop.
+     - PikaReader itself goes back into read mode after a restart if it was reading, so the supervisor sends no `/start`.
 7. **Main loop**: refreshes the IP address and the NTP indicator every 10 s. It does not draw the clock.
 
-Shell commands go through `run_int()`. It applies a timeout, kills the whole process group on timeout, and returns `None` on any failure. `pika_get()` wraps the HTTP calls with a 3 s timeout and returns `None` on failure.
+Shell commands go through `run_int()`. It applies a timeout, kills the whole process group on timeout, and returns `None` on any failure. `pika_request(path, method, timeout, quiet)` wraps the HTTP calls (3 s timeout by default) and returns `None` on any failure, including an error status.
 
 ### PikaReader interface
 
 - HTTP `GET /start`, `/stop`, `/trigger`. `/trigger` returns JSON with a `timestamp` field.
+- Reader profiles:
+  - `GET /profiles` returns `{"current": id, "profiles": [{id, name, ...}]}`, sorted in PikaReader's profile order.
+  - `PUT /profile/<id>` switches profiles. It returns 409 while reading and 404 for an unknown id. It answers only once every reader has re-applied its settings, but the new profile shows up in STATUS straight away.
 - Websocket `/events` sends JSON messages:
   - `type: "READ"`: beeps at `Buzzer.read_vol`.
-  - `type: "STATUS"` (`handle_status()`): has a `reading` bool, `unitID`, `readers[]` (`connected`, `portStatus`, `name`), `readerPortStats[name]` (`status[]`, `readStrength[]`; may be missing for a reader that just connected), `totalReads`, and `lastChipRead`.
+  - `type: "STATUS"` (`handle_status()`): has a `reading` bool, `unitID`, `profile` (`id`, `name`; kept in `reader_profile`, cleared on disconnect), `readers[]` (`connected`, `portStatus`, `name`), `readerPortStats[name]` (`status[]`, `readStrength[]`; may be missing for a reader that just connected), `totalReads`, and `lastChipRead`.
 - Battery status goes the other way, from this app to PikaReader: `{"BATTERY": pct, "RUNTIME_REMAINING": "H:MM"}` is written atomically every 2 s to `Battery.status_file` (default `/tmp/pikareader.status`).
 
 ### LCD layout (20 cols x 4 rows)
@@ -100,10 +111,10 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 
 - Row 0: `update_header()` puts the unit ID on the left and the IP address right-aligned. The IP gets the room it needs, up to 15 characters.
 - Row 1:
-  - `BAT:nnn%`, `ETA:H:MM` or `BAT:ERR` at cols 0–7.
+  - Cols 0–7 (`battery_field()`) cycle every 10 s: `BAT:nnn%` (or `BAT:ERR`) for 6 s, `ETA:H:MM` for 2 s, then `P:<code>` for 2 s. The code is the first letter of each word of the profile name (`profile_code()`: "Split Side Panels" → `SSP`). A slot with nothing to show shows the battery text.
   - Sync indicator at col 11: `G` stratum 1/GPS, `N` network NTP, `L` local clock (stratum 8), `X` no sync, `?` unknown.
   - Clock `HH:MM:SS` in cols 12–19, owned by the Display writer.
-- Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled).
+- Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled). With exactly one reader, row 3 shows the reader profile's name instead.
 - Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−30 onto glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
 - `set_reading_status()` blanks rows 2–3 when the mode changes.
 
@@ -117,7 +128,6 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 ## Known open work
 
 See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
-- Mode toggling with a long press of the trigger button (needs PikaReader support).
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
 - Switching to Python `logging`.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
