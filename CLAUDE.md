@@ -12,20 +12,23 @@ There is no build system, test suite, linter config, or requirements file.
 
 - Run (only works on the Pi with the hardware attached): `python3 PikaReader4Pi.py`
 - The first run writes `~/.PikaReader4Pi.cfg` (TOML) with defaults. On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
-- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `numpy` and `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Gpio.py Display.py LCD2004.py`
+- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
+- `BatteryGauge.py` and `tools/battery_curve_from_log.py` are stdlib-only, so they can be imported and exercised directly on the dev machine (e.g. feed a simulated discharge into `BatteryGauge.update()`).
 - To run it off-device, put fake `smbus2` and `lgpio` modules on `PYTHONPATH`.
   - The useful kind of fake `smbus2` decodes the PCF8574/HD44780 byte stream into a screen and records a timestamp per character.
   - The useful kind of fake `lgpio` delivers injected edges (with bounce) from one dispatch thread with CLOCK_MONOTONIC ns timestamps, like the real one.
   - Also point the config's commands at stubs, e.g. `ntp_stratum = "echo 1"` and `start_cmd` = a fake PikaReader that serves HTTP plus `/events` on one port.
   - Set `HOME` to a scratch directory so the real `~/.PikaReader4Pi.cfg` is never touched.
 - The target is Raspberry Pi OS Trixie. The code needs Python 3.12+: it uses f-strings with nested same-type quotes such as `f"ws://localhost:{CONFIG["PikaReader"]["port"]}/events"` (PEP 701), plus `match` statements.
-- Runtime dependencies: `websockets`, `requests`, `numpy`, `tomlkit`, `smbus2`, `lgpio` (`python3-lgpio`). RPi.GPIO is not used; on Trixie it only exists as the rpi-lgpio shim. The commands in the config also expect `chronyc` and `gpscsv` (gpsd) on the system.
+- Runtime dependencies: `websockets`, `requests`, `tomlkit`, `smbus2`, `lgpio` (`python3-lgpio`). RPi.GPIO is not used; on Trixie it only exists as the rpi-lgpio shim. The commands in the config also expect `chronyc` and `gpscsv` (gpsd) on the system.
 
 ## Files
 
 - `PikaReader4Pi.py`: the application.
 - `Display.py`: the only code that talks to the LCD (see below). It must be deployed alongside the main script.
 - `Gpio.py`: the buttons, LED and buzzer on native lgpio (see "GPIO" below). It must also be deployed alongside the main script.
+- `BatteryGauge.py`: battery chemistry curves and the % / runtime estimator (see "Battery estimation" below). It must also be deployed alongside the main script.
+- `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -121,9 +124,16 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 ### Battery estimation
 
 - INA237 at I2C `0x40` on bus 1, which is shared with the LCD; 15 mΩ shunt. The INA237 is big-endian and SMBus word ops are little-endian, so **both reads and writes must byte-swap** (`read_word_ina237`, `init_ina237`).
-- Readings are smoothed with an EMA (α=0.1).
-- `estimate_remaining_capacity()` uses the module-level `VOLTAGE_POINTS` / `CAPACITY_POINTS` table for a **7S LiPo** (21.0–29.4V). The `Battery.type` config key exists but is not used yet.
-- Runtime remaining is computed from `Battery.capacity` (Wh) and the smoothed power draw. Below 0.05 W it shows `-:--`.
+- INA237 ADC_CONFIG `0xBFED`: continuous bus and shunt, 4.12 ms conversions, 256 averages. That is 2.11 s per result, just over the 2 s poll, so each poll covers the whole interval (the energy count relies on it). The INA237 has no energy/charge accumulators; energy is integrated in software.
+- `[Battery]` config: `chemistry` (`LiPo`, `Li-ion` = NMC 18650/21700, `LiFePO4`, or `custom` + `custom_curve`), `cells` in series, or `cells = 0` with `nominal_voltage` (label voltage → cells via a per-chemistry table of common packs, then the nearest multiple of the cell's nominal voltage), `capacity` (Wh), `internal_resistance` (mΩ, 0 = measure), `log_file`. The old `type` key is ignored. A bad setting shows "Battery Config" plus the reason on the LCD, then exit 1.
+- `BatteryCurve`: per-cell **resting** voltage → % tables, scaled by `cells`. `BatteryGauge.update(t, v, i)` (called by `battery_monitor_thread`) combines:
+  - **Energy counting**: V×I integrated (trapezoid) against `capacity`. This carries the estimate.
+  - **Voltage correction**: the curve at the 30 s-averaged voltage plus I×R sag. It pulls the estimate with τ = 10 min, weighted down where the curve is flat (`SLOPE_REF`), so on the LiFePO4 plateau it barely acts and at the knees it acts fully. If voltage and estimate disagree by more than 50 mV/cell it catches up 10× faster (wrong start, pack swapped, charging).
+  - **R** is measured from load steps (−ΔV/ΔI between consecutive polls, median of 15) unless `internal_resistance` is set; until then it is a per-chemistry default.
+  - The starting % comes from the median voltage of the first 5 polls.
+  - The displayed % (`percent`) has 0.6% hysteresis. The ETA uses a 5-min power average, so it doesn't jump when reading starts or stops; below 0.05 W it shows `-:--`.
+- The gauge state is saved to `~/.PikaReader4Pi.battery.json` every 5 min and on exit. It is restored only if it is < 15 min old and the sag-corrected voltage is within 20 mV/cell, so a service restart keeps the estimate and a pack swap does not.
+- Calibration: with `Battery.log_file` set (on the SD card, not /tmp: a run-down ends in a power cut; rows are fsync'd), one full-charge-to-shutoff run, then `tools/battery_curve_from_log.py` prints `capacity`, `chemistry = "custom"`, `cells` and `custom_curve`.
 
 ## Known open work
 

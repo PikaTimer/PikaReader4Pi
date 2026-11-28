@@ -59,7 +59,6 @@ See the wiki pages at https://github.com/PikaTimer/PikaReader4Pi/wiki for more d
 * smbus2
 * threading 
 * requests
-* numpy
 * tomlkit
 * pathlib
 

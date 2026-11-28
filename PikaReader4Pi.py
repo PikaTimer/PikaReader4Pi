@@ -21,15 +21,14 @@
 #  - GPIO Assignments
 #  - Command to start PikaReader
 #  - Chronyc and gpscsv commands to snag ntp and gps status
-#  - Battery Capacity
+#  - Battery capacity, chemistry and cells in series
 #
-#  NOTE: Battery capacity % and remaining is based on a 7P LIPO battery
-#  Modify the VOLTAGE_POINTS / CAPACITY_POINTS arrays
-#  below if you are using something different.
+#  NOTE: Battery % and runtime remaining come from BatteryGauge.py. Set the
+#  [Battery] chemistry and cells for your pack; for the best accuracy, log one
+#  full run-down and build a custom_curve with tools/battery_curve_from_log.py.
 
 # Todo:
 # Implement the python logging facility: write to /tmp, keep past 10 runs.
-# Document gpio port usage better (I2C, Serial #1, Serial #2, etc) in wiki
 # Send GPS -> external status every minute if ntp shows we have a lock
 # Create update script that syncs from github latest
 
@@ -41,8 +40,8 @@ import subprocess
 import sys
 import textwrap
 import traceback
-import numpy as np
 import smbus2
+from BatteryGauge import BatteryCurve, BatteryGauge, append_log, load_state, save_state
 from Display import Display
 from Gpio import Gpio
 import time
@@ -93,10 +92,14 @@ def create_default_config():
     # Battery
     battery = tomlkit.table()
     battery.add(tomlkit.comment("Battery Settings"))
-    battery.add(tomlkit.comment("Capacity in Wh"))
+    battery.add(tomlkit.comment("Capacity in Wh (Ah x nominal pack voltage)"))
     battery.add("capacity", 160)
-    battery.add(tomlkit.comment("Battery Type"))
-    battery.add("type", "24v_LiPo")
+    battery.add("chemistry", tomlkit.item("LiPo").comment("\"LiPo\", \"Li-ion\" (NMC 18650/21700 packs), \"LiFePO4\" or \"custom\""))
+    battery.add("cells", tomlkit.item(7).comment("Cells in series, e.g. 7 for a 24V LiPo, 4 for a 12V LiFePO4. 0 = use nominal_voltage"))
+    battery.add("nominal_voltage", tomlkit.item(0).comment("Pack voltage on the label (12, 12.8, 18, 24...), only used when cells = 0"))
+    battery.add("internal_resistance", tomlkit.item(0).comment("Pack resistance in milliohms, for voltage sag correction. 0 = measure it"))
+    battery.add("custom_curve", tomlkit.item([]).comment("Per-cell [volts, percent] points from 0 to 100% for chemistry = \"custom\""))
+    battery.add("log_file", tomlkit.item("").comment("CSV of readings once a minute, for building a custom_curve (\"\" = off). Not in /tmp"))
     battery.add(tomlkit.comment("Status file for main app to ingest battery level info"));
     battery.add("status_file", "/tmp/pikareader.status")
     doc.add("Battery", battery)
@@ -163,6 +166,7 @@ gps_lock = ''
 last_chip_read = ''
 read_count = 0
 reader_profile = None  # {"id": ..., "name": ...} of PikaReader's current reader profile, from its STATUS messages
+battery_gauge = None   # BatteryGauge, built from the [Battery] config in __main__
 
 buzzer_lock = threading.Lock()
 
@@ -203,46 +207,10 @@ REG_ADC_CONFIG = 0x01
 REG_VSHUNT = 0x04
 REG_VBUS = 0x05
 
-BATTERY_POLL_SECS = 2
-MIN_POWER_W = 0.05  # below this the runtime estimate is meaningless (and would divide by zero)
-
-# 7S LiPo pack voltage points (Sorted for np.interp)
-# Additional steps below 40% to capture the discharge knee accurately.
-# Uniform 5% steps from 40% to 100%.
-VOLTAGE_POINTS = np.array([
-    21.00,  # 0%   (3.00V / cell) - Safe floor
-    23.10,  # 5%   (3.30V / cell)
-    24.50,  # 10%  (3.50V / cell) - Drop-off zone start
-    24.71,  # 12%  (3.53V / cell)
-    24.92,  # 15%  (3.56V / cell)
-    25.13,  # 18%  (3.59V / cell)
-    25.27,  # 20%  (3.61V / cell)
-    25.41,  # 23%  (3.63V / cell)
-    25.55,  # 25%  (3.65V / cell)
-    25.69,  # 28%  (3.67V / cell)
-    25.76,  # 30%  (3.68V / cell)
-    25.90,  # 35%  (3.70V / cell) - Drop-off zone end
-    26.25,  # 40%  (3.75V / cell)
-    26.39,  # 45%  (3.77V / cell)
-    26.53,  # 50%  (3.79V / cell) - Storage voltage
-    26.60,  # 55%  (3.80V / cell)
-    26.74,  # 60%  (3.82V / cell)
-    27.06,  # 65%  (3.87V / cell)
-    27.37,  # 70%  (3.91V / cell)
-    27.69,  # 75%  (3.96V / cell)
-    28.00,  # 80%  (4.00V / cell)
-    28.35,  # 85%  (4.05V / cell)
-    28.70,  # 90%  (4.10V / cell)
-    29.05,  # 95%  (4.15V / cell)
-    29.40   # 100% (4.20V / cell) - Fully Charged
-])
-
-# Corresponding remaining capacity percentages
-CAPACITY_POINTS = np.array([
-    0.0, 5.0, 10.0, 12.0, 15.0, 18.0, 20.0, 23.0, 25.0, 28.0, 30.0, 35.0,
-    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0,
-    100.0
-])
+BATTERY_POLL_SECS = 2   # the INA237 averages over ~2.11 s (see init_ina237), so each poll covers the whole interval
+BATTERY_STATE_FILE = Path("~/.PikaReader4Pi.battery.json").expanduser()  # keeps the estimate over a restart
+BATTERY_SAVE_SECS = 300
+BATTERY_LOG_SECS = 60
 
 ###
 # The old school read power meter display (as seen in movies from the 80's)
@@ -270,31 +238,6 @@ header_lock = threading.Lock()
 header = {"unit_id": "", "ip": ""}
 
 
-def estimate_remaining_capacity(voltage: float) -> int:
-    # Clamp voltage within absolute safe physical limits
-    if voltage >= VOLTAGE_POINTS[-1]:
-        return 100
-    if voltage <= VOLTAGE_POINTS[0]:
-        return 0
-
-    # Linearly interpolate the capacity based on the reference points
-    return round(float(np.interp(voltage, VOLTAGE_POINTS, CAPACITY_POINTS)))
-
-def estimate_remaining_time(cap: float, avg_power: float) -> str:
-    if avg_power < MIN_POWER_W:
-        return "-:--"
-
-    wh_remaining = (CONFIG["Battery"]["capacity"] * cap )/100
-    hours_float = wh_remaining / avg_power
-    if hours_float >= 10:
-        return ">10H"
-
-    # Format to H:MM
-    hours = int(hours_float)
-    minutes = int((hours_float - hours) * 60)
-    return f"{hours:1d}:{minutes:02d}"
-
-
 def read_word_ina237(bus, addr, reg):
     """Reads a 16-bit register from INA237 and fixes MSB/LSB ordering."""
     raw = bus.read_word_data(addr, reg)
@@ -314,19 +257,18 @@ def init_ina237(bus, addr):
     bus.write_word_data(addr, REG_CONFIG, 0x0000)
     time.sleep(0.01)
 
-    # 2. Setup ADC Config Register for Stability
-    # Bits 0 -> 2: AVG (64 samples) = 011
-    # Bits 3 - 5: VTCT (1.052ms) = 0b101
-    # Bits 6 -> 8: VSHCT (1.052ms)   = 0b101
-    # bits 9 -> 11: VBUSCT (1.052ms)  = 0b101
-    # Bits 12 -> 15: MODE (Continuous) = 0b1111
-    # Total ADC_CFG Value = 0xFB6D
-    # Default is 0xFCDH which sets AVG to 1 sample
-
-    # Note, 4.120ms conversion times sometimes don't play nicely with
-    # the 5v step down transformer, so it is best to just stick with
-    # the default 1.052ms and bump the number of samples up.
-    adc_config_val = 0xBB6E # bus and shunt only, 1.052ms conversion times, 128x sampling
+    # ADC_CONFIG (reset value 0xFB68):
+    #   Bits 15-12 MODE   = 0xB  continuous shunt and bus voltage (no temperature)
+    #   Bits 11-9  VBUSCT = 0b111 4.120 ms
+    #   Bits 8-6   VSHCT  = 0b111 4.120 ms
+    #   Bits 5-3   VTCT   = 0b101 1.052 ms (not measured in this mode)
+    #   Bits 2-0   AVG    = 0b101 256 samples
+    # One averaged result takes 2 x 4.12 ms x 256 = 2.11 s, just longer than BATTERY_POLL_SECS,
+    # so every poll gets an average over the whole time since the last one (which the energy count
+    # in BatteryGauge needs). Long conversions also integrate out the switching converters' ripple
+    # and short reader bursts. (4.12 ms once seemed to misbehave, but that was the old byte-order
+    # bug writing a wrong value here, not the conversion time.)
+    adc_config_val = 0xBFED
 
     # deal with the big-endian vs little-endian issue
     swapped_value = ((adc_config_val & 0xFF) << 8) | ((adc_config_val >> 8) & 0xFF)
@@ -553,12 +495,11 @@ def write_battery_status(status):
 
 
 def battery_monitor_thread():
-    ALPHA = 0.1
-
     bus = None
-    avg_vbus = None
-    avg_power = None
     failures = 0
+    next_save = time.monotonic() + BATTERY_SAVE_SECS
+    next_log = time.monotonic()
+    log_file = str(CONFIG["Battery"]["log_file"]).strip()
 
     while True:
         # Poll at mid-second, so the I2C bus the LCD shares is quiet when the clock is written on the second
@@ -588,22 +529,37 @@ def battery_monitor_thread():
             failures = 0
 
         try:
-            # 2. Compute Instantaneous Stats
-            current = shunt_voltage / R_SHUNT
-            power = abs(current * bus_voltage)
-
-            # 3. Smooth the data
-            avg_vbus = ema(avg_vbus, bus_voltage, ALPHA)
-            avg_power = ema(avg_power, power, ALPHA)
-
-            cap = estimate_remaining_capacity(avg_vbus)
-            eta = estimate_remaining_time(cap, avg_power)
+            # 2. Energy count + voltage curve -> % remaining (BatteryGauge.py)
+            now = time.monotonic()
+            battery_gauge.update(now, bus_voltage, abs(shunt_voltage / R_SHUNT))
+            cap = battery_gauge.percent
+            eta = battery_gauge.eta()
 
             lcd_write(0, 1, battery_field(f"BAT:{cap:>3}%", eta))
+            write_battery_status({"BATTERY": cap, "RUNTIME_REMAINING": eta})
 
-            write_battery_status({"BATTERY":cap,"RUNTIME_REMAINING":eta})
+            # 3. Keep the estimate over a restart, and log for building a custom_curve
+            if now >= next_save and battery_gauge.ready:
+                next_save = now + BATTERY_SAVE_SECS
+                save_battery_state()
+            if log_file and now >= next_log and battery_gauge.ready:
+                next_log = now + BATTERY_LOG_SECS
+                try:
+                    append_log(log_file, battery_gauge, now)
+                except OSError as ex:
+                    print(f"Battery monitor: can't write {log_file}: {ex}", flush=True)
         except Exception:
             traceback.print_exc()
+
+
+def save_battery_state():
+    state = battery_gauge.to_state() if battery_gauge is not None else None
+    if state is None:
+        return
+    try:
+        save_state(BATTERY_STATE_FILE, state)
+    except OSError as ex:
+        print(f"Battery monitor: can't save {BATTERY_STATE_FILE}: {ex}", flush=True)
 
 
 def timecheck_abort(press=None):
@@ -1066,6 +1022,18 @@ if __name__ == "__main__":
         sys.exit(1)
 
     try:
+        battery = CONFIG["Battery"]
+        battery_curve = BatteryCurve(battery["chemistry"], battery["cells"], battery["nominal_voltage"],
+                                     battery["custom_curve"])
+        battery_gauge = BatteryGauge(battery_curve, battery["capacity"], battery["internal_resistance"])
+        print(f"Battery: {battery_curve.describe()}, {battery_gauge.capacity_wh:g} Wh", flush=True)
+    except ValueError as ex:
+        traceback.print_exc()
+        reason = textwrap.wrap(str(ex), 20)[:2]
+        display.final({1: "Battery Config".center(20), **{2 + i: line.center(20) for i, line in enumerate(reason)}})
+        sys.exit(1)
+
+    try:
         init_gpio()
     except GpioSetupError as ex:
         traceback.print_exc()
@@ -1127,6 +1095,10 @@ if __name__ == "__main__":
         # Step 5:
         # Start a background thread to monitor the battery level
         #
+        # A saved estimate from a restart a few minutes ago is used if the voltage still matches it
+        saved = load_state(BATTERY_STATE_FILE)
+        if saved is not None and isinstance(saved.get("time"), (int, float)):
+            battery_gauge.restore(saved, time.time() - saved["time"])
         bat_thread=threading.Thread(target=battery_monitor_thread, daemon=True)
         bat_thread.start()
         print("Started Battery Monitor", flush=True)
@@ -1158,6 +1130,7 @@ if __name__ == "__main__":
         with pikareader_lock:
             if pikareader_proc is not None:
                 stop_pikareader()
+        save_battery_state()
         display.final({1: "Goodbye!".center(20)})
         gpio.close()  # LED and buzzer off, all lines released
         print("Goodbye!", flush=True)
