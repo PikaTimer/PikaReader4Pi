@@ -145,7 +145,7 @@ Each feature on this board is independent. Leave a feature's parts off and every
 | I2C LCD | J2, Q1, Q2, R6, R7 | 3, 5 (I2C), 17 (3.3 V, shifter gates), 5 V | `dtparam=i2c_arm=on` |
 | INA237 voltmeter | J3 | 3, 5 (I2C), 17 (3.3 V) | `dtparam=i2c_arm=on` |
 | Start button + Reading LED | J4, R1 | 40 (GPIO21), 36 (GPIO16) | — |
-| PWM fan | J5, R2 | 12 (GPIO18), 5 V | `dtoverlay=pwm,pin=18,func=2` |
+| PWM fan | J5, R2 | 12 (GPIO18), 5 V | `dtoverlay=pwm-gpio-fan,fan_gpio=18` |
 | Trigger button | J6 | 38 (GPIO20) | — |
 | Buzzer | J11 | 35 (GPIO19) | — |
 | UART reader 1 (ttyAMA4) | J8; R4 only if you use EN | 21, 24 (UART4), 29 (GPIO5, EN), 5 V | `dtoverlay=uart4` |
@@ -234,8 +234,10 @@ dtoverlay=pps-gpio,gpiopin=4    # GPS PPS -> /dev/pps0
 dtoverlay=i2c-rtc,ds3231        # DS3231 -> /dev/rtc0 (hwclock)
 dtoverlay=uart4                 # GPIO8/9  -> ttyAMA4 (J8)
 dtoverlay=uart5                 # GPIO12/13 -> ttyAMA5 (J7)
-dtoverlay=pwm,pin=18,func=2     # hardware PWM0 on GPIO18 for the fan (~25 kHz)
+dtoverlay=pwm-gpio-fan,fan_gpio=18  # PWM fan on GPIO18, speed set from the CPU temperature
 ```
+By default `pwm-gpio-fan` runs the fan at 45% from 55 °C, 60% from 60 °C, 80% from 67.5 °C and 100% from 75 °C. Change the steps with `fan_temp0`–`fan_temp3` (millidegrees) and `fan_temp0_speed`–`fan_temp3_speed` (0–255) on the same line; `grep -A 40 pwm-gpio-fan /boot/firmware/overlays/README` lists every parameter.
+
 Leave out the lines for features you haven't fitted; the **Build options** table shows which line goes with which feature. The notes below are for the GPS, whether it's the on-board one or an Adafruit GPS HAT:
 - Remove `console=serial0,115200` from `/boot/firmware/cmdline.txt`, so the Linux console isn't on the GPS port.
 - Run `sudo systemctl disable hciuart`.
@@ -254,7 +256,7 @@ Leave out the lines for features you haven't fitted; the **Build options** table
   - The UART readers get 5 V power, but their signal lines must be 3.3 V logic.
 - GPIO8/9 (UART4) are shared with SPI0, so keep SPI0 disabled.
 - J11 buzzer: use an active **piezo** buzzer that draws ≤ 10 mA at 3.3 V. Magnetic buzzers need a transistor.
-- J5 fan: Noctua tach (green) unconnected, PWM (blue) to XH pin 3, about 25 kHz PWM.
+- J5 fan: Noctua tach (green) unconnected, PWM (blue) to XH pin 3. The `pwm-gpio-fan` overlay drives it with software PWM on GPIO18 and sets the speed from the CPU temperature.
 
 ## Mechanical notes
 
