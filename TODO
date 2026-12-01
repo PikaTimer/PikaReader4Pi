@@ -1,0 +1,5 @@
+TODO:
+
+Fix beeper so it is actually audible at a race site
+    Figure out how to make 100 actually loud by bypassing pwm
+

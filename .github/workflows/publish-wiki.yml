@@ -1,0 +1,34 @@
+name: Publish wiki
+# Mirrors the wiki/ folder to the GitHub wiki. Pages that aren't in wiki/ are removed from the wiki,
+# and edits made in the wiki's web editor are overwritten: edit wiki/ instead.
+on:
+  push:
+    branches: [main]
+    paths:
+      - wiki/**
+      - .github/workflows/publish-wiki.yml
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Dry run (show what would be published, push nothing)
+        type: boolean
+        default: true
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  publish-wiki:
+    # Forks (e.g. a personal copy) have no wiki to publish to
+    if: github.repository == 'PikaTimer/PikaReader4Pi'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # Pinned to v5.0.6. Don't use v5.0.5: under Deno 2 it could force-push the deletion of every wiki page.
+      - uses: Andrew-Chen-Wang/github-wiki-action@1bbb4280446f9630e8e21a18012cbacf3b0f992e  # v5.0.6
+        with:
+          path: wiki/
+          disable-empty-commits: true
+          # On a push there are no inputs, so this is false and the run publishes
+          dry-run: ${{ inputs.dry-run || false }}

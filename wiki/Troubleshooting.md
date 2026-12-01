@@ -1,0 +1,56 @@
+# Troubleshooting
+
+## Where to look
+* **PikaReader4Pi's log**: `journalctl -u pikareader4pi -f` (add `-b` for this boot only, or `-b -1` for the previous boot). Button presses, trigger timing, battery messages, I2C errors and PikaReader restarts are all logged here.
+* **PikaReader's console output**: `/tmp/PikaReader.console.log` (the `console_log` setting). Each automatic restart adds a `==== PikaReader4Pi restarting PikaReader ... ====` banner with the reason, below the output of the run that failed. `/tmp` is cleared at boot, so copy the file before rebooting if you need it.
+* **JVM crash reports**: `/tmp/PikaReader_hs_err_*.log` (if your launcher uses the example `-XX:ErrorFile` setting).
+* **Kernel out-of-memory kills**: `sudo dmesg | grep -i -e oom -e killed`.
+
+## The LCD is blank or shows garbage
+* Check that the LCD shows up at address `27` in `i2cdetect -y 1`. If not, check the wiring and the I2C setup in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI).
+* Adjust the contrast potentiometer on the back of the LCD.
+* PikaReader4Pi recovers from I2C errors by itself (they are logged as `LCD write failed`), and it repaints the screen every 10 seconds, so a glitch caused by a loose wire clears itself once the wire is fixed.
+
+## The battery shows `BAT:ERR`
+The INA237 can't be read. Check that it shows up at address `40` in `i2cdetect -y 1`, and check its wiring. PikaReader4Pi keeps retrying and logs `INA237 read failed`.
+
+## The battery % looks wrong
+* Check `chemistry`, `cells` and `capacity` in `[Battery]`, and look in the log for `is outside the ... range`.
+* Right after charging, the % reads high for a while.
+* Run the calibration in [Battery Setup and Calibration](Battery-Setup-and-Calibration).
+
+## It stays on the time-sync screen
+PikaReader4Pi waits until chrony reports a stratum above 0. Press the trigger button to skip the wait. To fix the cause:
+* If row 3 shows `NTP:0`, chrony has no time source. Check that `local stratum 8` is in `/etc/chrony/chrony.conf`, so that the RTC-backed clock is used when there is no GPS or network. Check the RTC with `sudo hwclock -r`.
+* If row 3 shows `NTP:?`, the `ntp_stratum` command failed. Run `chronyc tracking` by hand.
+* If `GPS:?` is shown, `gpscsv` failed. Check that gpsd is running (`systemctl status gpsd`) and that `gpsd-clients` is installed. Without a GPS, set `gps_status = "echo 0"`.
+
+## No GPS fix (the clock indicator never shows `G`)
+* Check the GPS on its own with `cgps`. A first fix can take several minutes, and it needs a view of the sky (use the external antenna in the case).
+* **USB-3 interference**: a device in a blue USB-3 port, including a USB network adapter, can drown out the GPS signal. Move it to a USB-2 port.
+* Check the PPS with `sudo ppstest /dev/pps0` and the chrony sources with `chronyc sources`. The PPS source should be selected (`*`).
+
+## The buttons, LED or buzzer don't work
+* **"GPIO Error"** on the LCD: a pin in `[GPIO]` is not a usable GPIO, or `pin_numbering` doesn't match the numbers you used. The reason is on the LCD and in the log.
+* Check the wiring against [GPIO Wiring](GPIO-Wiring). Each button connects its pin to **ground** when pressed.
+* The log shows `Reading Button Pushed!` and `Trigger Button Pressed!` for each press, which tells you whether the press reached the software.
+* Make sure no other program (e.g. an old copy of PikaReader4Pi) is using the same pins.
+
+## The buzzer is too quiet
+* Set `button_vol` and `read_vol` to `100`. At 100 the buzzer is switched fully on. Below 100 it is driven with PWM, which makes an active buzzer quieter.
+* Make sure it is an **active** buzzer rated for 3 V.
+* For more volume, use a louder 5 V active buzzer switched by a small NPN transistor from the GPIO pin.
+
+## PikaReader keeps restarting
+* Read the restart reason in the log and in the banner in `/tmp/PikaReader.console.log`:
+  * `exit code 3: OutOfMemoryError`: raise `-Xmx` in the launcher script.
+  * `killed by SIGKILL (the kernel OOM killer?)`: the Pi ran out of memory. Lower `-Xmx`, or use a Pi with more memory.
+  * `not answering HTTP`: PikaReader hung. Check its console log.
+* If the log says `start_cmd returned straight away`, the launcher starts java in the background. Change it to `exec java ...` (see [Install / Configure PikaReader](Install-Configure-PikaReader)).
+* To investigate without automatic restarts, set `auto_restart = false` in `[PikaReader]`.
+
+## "PikaReader Not Responding" when pressing the button
+PikaReader isn't answering on its HTTP port. Check that it is running (`pgrep -a java`), that `port` in `[PikaReader]` matches PikaReader's port, and check its console log.
+
+## The IP address shows "No Network"
+The unit has no default route, i.e. no wired or wireless network with internet or a gateway. The reader network deliberately has no gateway, so it doesn't count. Check `nmcli device` and `ip route`.
