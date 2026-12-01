@@ -13,6 +13,16 @@ a local [PikaReader](https://github.com/PikaTimer/PikaReader) instance
 * Active piezo buzzer for audible feedback
 
 ## Installation: 
+On a stock Raspberry Pi OS Trixie (or newer) Pi, the guided installer does everything below:
+```
+curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.sh | sudo bash
+```
+It asks the setup questions, shows a summary, and only changes things once you confirm.
+It installs everything under `/opt/pikareader` and runs it as the `pikareader` user.
+If a reboot is needed part way through, it tells you how to continue.
+Run it again (`sudo bash /opt/pikareader/bin/setup.sh`) to update or reconfigure.
+
+To set it up by hand instead:
 * Setup Raspberry Pi (Raspberry Pi OS Trixie or newer)
 * Install/Configure [PikaReader](https://github.com/PikaTimer/PikaReader) 1.0 or newer
 * Install PikaReader4Pi
@@ -20,7 +30,7 @@ a local [PikaReader](https://github.com/PikaTimer/PikaReader) instance
   (GPIO pins are physical header pin numbers unless you set `pin_numbering = "bcm"`)
 * Setup systemd to auto-start PikaReader4Pi upon boot
 
-### PikaReader launcher (`start_cmd`, default `/opt/PikaReader/bin/PikaReader.sh`)
+### PikaReader launcher (`start_cmd`, default `/opt/pikareader/bin/PikaReader.sh`)
 PikaReader4Pi restarts PikaReader if it exits or stops answering HTTP for `health_timeout` seconds
 (set `auto_restart = false` to turn this off). For that to work, the launcher must:
 * run java in the foreground with `exec`, **not** in the background with `&`, so PikaReader4Pi can see the JVM exit
@@ -30,8 +40,8 @@ PikaReader4Pi restarts PikaReader if it exits or stops answering HTTP for `healt
 For example:
 ```sh
 #!/bin/sh
-cd /opt/PikaReader
-exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar PikaReader.jar "$@"
+cd /opt/pikareader
+exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar lib/PikaReader.jar "$@"
 ```
 After a restart, PikaReader's console output is appended to `console_log` below a banner, so the crash's output is kept.
 
@@ -44,7 +54,6 @@ See the wiki pages at https://github.com/PikaTimer/PikaReader4Pi/wiki for more d
 * Press the trigger button to create a 'trigger' in the chip feed
 
 ## Future Features:
-* Guided Installation Script
 * Wiki with build instructions 
 
 # Required Python Libraries:

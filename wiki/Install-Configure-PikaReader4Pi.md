@@ -2,6 +2,13 @@
 
 This page assumes you have finished [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI) (system packages, I2C, GPS, chrony, RTC) and [Install / Configure PikaReader](Install-Configure-PikaReader).
 
+The automated installer (see [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)) does all of this page for you:
+* It clones PikaReader4Pi into `/opt/pikareader/app/PikaReader4Pi`.
+* It writes the config to `/opt/pikareader/config/PikaReader4Pi.cfg`, using the `PIKAREADER4PI_CONFIG` environment variable.
+* It installs the `pikareader4pi` service, which runs as the `pikareader` user.
+
+The settings in section 3 apply the same way; only the config file's location differs. To update later, run `sudo bash /opt/pikareader/bin/setup.sh` and pick "update".
+
 ## 1. Get the code
 Clone the repository into your home directory:
 ```
@@ -44,7 +51,7 @@ See [GPIO Wiring](GPIO-Wiring).
 ### `[PikaReader]`
 | Setting | Default | Meaning |
 |---|---|---|
-| `start_cmd` | `"/opt/PikaReader/bin/PikaReader.sh"` | Command that starts PikaReader. It must `exec java` in the foreground (see [Install / Configure PikaReader](Install-Configure-PikaReader)). |
+| `start_cmd` | `"/opt/pikareader/bin/PikaReader.sh"` | Command that starts PikaReader. It must `exec java` in the foreground (see [Install / Configure PikaReader](Install-Configure-PikaReader)). |
 | `port` | `8080` | PikaReader's HTTP port |
 | `stop_cmd` | `"pkill java"` | Command run on exit to stop PikaReader |
 | `console_log` | `"/tmp/PikaReader.console.log"` | Where PikaReader's console output goes. After a restart, the new output is appended below a banner, so you can still see what happened. |

@@ -4,13 +4,18 @@
 
 PikaReader4Pi needs **PikaReader 1.0 or newer**, because it uses PikaReader's reader profiles, status and trigger API.
 
+The automated installer (see [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)) does all of this page for you:
+* It downloads the PikaReader release jar into `/opt/pikareader/lib`.
+* It writes the launcher `/opt/pikareader/bin/PikaReader.sh` (Serial GC, a heap sized for the Pi's RAM, `-XX:+ExitOnOutOfMemoryError`, logs in `/opt/pikareader/logs`).
+* It writes PikaReader's config `/opt/pikareader/config/PikaReader.toml`, with the unit ID, the readers and the battery status file. The tag reads go in `/opt/pikareader/db`.
+
 ## 1. Download and install PikaReader
 
-> **TODO:** where to download PikaReader 1.0+ (release jar / package), and the steps to install it into `/opt/PikaReader`.
+> **TODO:** where to download PikaReader 1.0+ (release jar / package), and the steps to install it into `/opt/pikareader`.
 >
 > **TODO:** the Java version it needs (installed in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)).
 
-PikaReader4Pi assumes PikaReader is installed in `/opt/PikaReader` and starts it with the launcher script `/opt/PikaReader/bin/PikaReader.sh`. If you install it elsewhere, change `start_cmd` in `~/.PikaReader4Pi.cfg` (see [Install / Configure PikaReader4Pi](Install-Configure-PikaReader4Pi)).
+PikaReader4Pi assumes PikaReader is installed in `/opt/pikareader` and starts it with the launcher script `/opt/pikareader/bin/PikaReader.sh`. If you install it elsewhere, change `start_cmd` in `~/.PikaReader4Pi.cfg` (see [Install / Configure PikaReader4Pi](Install-Configure-PikaReader4Pi)).
 
 PikaReader runs as the same user as PikaReader4Pi, so that user must be able to read the install directory and write PikaReader's data and config files.
 
@@ -20,13 +25,13 @@ PikaReader4Pi watches the PikaReader process. If it exits, or stops answering HT
 * pass `-XX:+ExitOnOutOfMemoryError`, so that an OutOfMemoryError ends the JVM (exit code 3), instead of leaving it running half-broken;
 * set the heap size with `-Xmx`.
 
-For example, `/opt/PikaReader/bin/PikaReader.sh`:
+For example, `/opt/pikareader/bin/PikaReader.sh`:
 ```sh
 #!/bin/sh
-cd /opt/PikaReader
-exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar PikaReader.jar "$@"
+cd /opt/pikareader
+exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar lib/PikaReader.jar "$@"
 ```
-Make it executable: `chmod 755 /opt/PikaReader/bin/PikaReader.sh`.
+Make it executable: `chmod 755 /opt/pikareader/bin/PikaReader.sh`.
 
 If the launcher returns straight away (java was put in the background), PikaReader4Pi logs a warning. From then on it can only notice a hang or crash when HTTP stops answering.
 

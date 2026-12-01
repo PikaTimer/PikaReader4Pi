@@ -17,7 +17,8 @@
 #
 
 ########
-# After the 1st run, check the ~/.PikaReader4Pi.cfg file for the following:
+# After the 1st run, check the config file (~/.PikaReader4Pi.cfg, or $PIKAREADER4PI_CONFIG;
+# setup.sh installs use /opt/pikareader/config/PikaReader4Pi.cfg) for the following:
 #  - GPIO Assignments
 #  - Command to start PikaReader
 #  - Chronyc and gpscsv commands to snag ntp and gps status
@@ -42,6 +43,7 @@ import textwrap
 import traceback
 import smbus2
 from BatteryGauge import BatteryCurve, BatteryGauge, append_log, load_state, save_state
+from Config import CONFIG_FILE, load_config
 from Display import Display
 from Gpio import Gpio
 import time
@@ -51,112 +53,10 @@ from datetime import datetime
 import os
 import threading
 import requests
-import tomlkit
 from pathlib import Path
 from urllib.parse import quote
 
 CONFIG = {}
-CONFIG_FILE =  Path("~/.PikaReader4Pi.cfg").expanduser()
-
-
-
-def create_default_config():
-    doc = tomlkit.document()
-
-    # Global comments
-    doc.add(tomlkit.comment("PikaReader4Pi Settings"))
-
-    # GPIO
-    gpio = tomlkit.table()
-    gpio.add(tomlkit.comment("GPIO Settings"))
-    gpio.add(tomlkit.comment("Pins are physical header pin numbers, or BCM GPIO numbers if pin_numbering = \"bcm\"."))
-    # (Settings added after the first release carry an inline comment, so it is copied into existing config files too)
-    gpio.add("pin_numbering", tomlkit.item("board").comment("\"board\" = physical header pins, \"bcm\" = GPIO/BCM numbers"))
-    gpio.add("start_button", 40)
-    gpio.add("trigger_button", 38)
-    gpio.add("reading_led", 36)
-    gpio.add("buzzer_pwm", 35)
-    doc.add("GPIO", gpio)
-
-    # PikaReader
-    pikareader = tomlkit.table()
-    pikareader.add(tomlkit.comment("PikaReader Settings"))
-    pikareader.add("start_cmd", "/opt/PikaReader/bin/PikaReader.sh")
-    pikareader.add("port", 8080)
-    pikareader.add("stop_cmd", tomlkit.item("pkill java").comment("Command run on exit to stop PikaReader"))
-    pikareader.add("console_log", tomlkit.item("/tmp/PikaReader.console.log").comment("PikaReader's console output"))
-    pikareader.add("auto_restart", tomlkit.item(True).comment("Restart PikaReader if it exits or stops responding"))
-    pikareader.add("health_timeout", tomlkit.item(60).comment("Seconds without an HTTP answer before a hung PikaReader is restarted (0 = never)"))
-    doc.add("PikaReader", pikareader)
-
-    # Battery
-    battery = tomlkit.table()
-    battery.add(tomlkit.comment("Battery Settings"))
-    battery.add(tomlkit.comment("Capacity in Wh (Ah x nominal pack voltage)"))
-    battery.add("capacity", 160)
-    battery.add("chemistry", tomlkit.item("LiPo").comment("\"LiPo\", \"Li-ion\" (NMC 18650/21700 packs), \"LiFePO4\" or \"custom\""))
-    battery.add("cells", tomlkit.item(7).comment("Cells in series, e.g. 7 for a 24V LiPo, 4 for a 12V LiFePO4. 0 = use nominal_voltage"))
-    battery.add("nominal_voltage", tomlkit.item(0).comment("Pack voltage on the label (12, 12.8, 18, 24...), only used when cells = 0"))
-    battery.add("internal_resistance", tomlkit.item(0).comment("Pack resistance in milliohms, for voltage sag correction. 0 = measure it"))
-    battery.add("custom_curve", tomlkit.item([]).comment("Per-cell [volts, percent] points from 0 to 100% for chemistry = \"custom\""))
-    battery.add("log_file", tomlkit.item("").comment("CSV of readings once a minute, for building a custom_curve (\"\" = off). Not in /tmp"))
-    battery.add(tomlkit.comment("Status file for main app to ingest battery level info"));
-    battery.add("status_file", "/tmp/pikareader.status")
-    doc.add("Battery", battery)
-
-    # System Commands
-    system = tomlkit.table()
-    system.add(tomlkit.comment("OS Status Commands"))
-    system.add("ntp_stratum", "chronyc  tracking | grep Stratum | awk \'{print $3}\'")
-    system.add(tomlkit.comment("Set gps_status to \"echo 0\" if you don't have a gps"))
-    system.add("gps_status", "gpscsv -f mode -n 1 --header 0")
-    doc.add("System", system)
-
-    # Buzzer Volume
-    buzzer = tomlkit.table()
-    buzzer.add(tomlkit.comment("Buzzer Settings"))
-    buzzer.add(tomlkit.comment("0 - 100. At 100 the buzzer is driven directly (loudest) instead of by PWM."))
-    buzzer.add("button_vol", 100)
-    buzzer.add("read_vol", 100)
-    doc.add("Buzzer", buzzer)
-
-    return doc
-
-def load_config():
-    # Create a reference map of defaults
-    defaults = create_default_config()
-    is_updated = False
-
-    # Setup default if it doesn't exist
-    if not os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, "w") as f:
-            f.write(defaults.as_string())
-
-    # Load and read the TOML file
-    with open(CONFIG_FILE, "r") as f:
-        config = tomlkit.parse(f.read())
-
-        # Check root keys
-        for key in defaults:
-            if key not in config:
-                config.add(key, defaults[key])
-                is_updated = True
-            # Check sub-tables (like server and database)
-            elif isinstance(defaults[key], tomlkit.items.Table):
-                for sub_key in defaults[key]:
-                    if sub_key not in config[key]:
-                        # Append the missing key and its default value into the sub-table
-                        config[key].add(sub_key, defaults[key][sub_key])
-                        is_updated = True
-
-        # Scenario 3: If missing items were injected, save the file back without ruining comments
-        if is_updated:
-            print("Updating config file with missing values...", flush=True)
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                f.write(config.as_string())
-
-    # Update our top-level dictionary in place
-    CONFIG.update(config)
 
 ####
 # Global Variables
@@ -208,7 +108,7 @@ REG_VSHUNT = 0x04
 REG_VBUS = 0x05
 
 BATTERY_POLL_SECS = 2   # the INA237 averages over ~2.11 s (see init_ina237), so each poll covers the whole interval
-BATTERY_STATE_FILE = Path("~/.PikaReader4Pi.battery.json").expanduser()  # keeps the estimate over a restart
+BATTERY_STATE_FILE = CONFIG_FILE.with_name(".PikaReader4Pi.battery.json")  # next to the config; keeps the estimate over a restart
 BATTERY_SAVE_SECS = 300
 BATTERY_LOG_SECS = 60
 
@@ -1015,7 +915,7 @@ if __name__ == "__main__":
         print("LCD did not respond; the display writer will keep retrying.", flush=True)
 
     try:
-        load_config()
+        load_config(CONFIG)
     except Exception:
         traceback.print_exc()
         display.final({1: "Config Error".center(20), 2: CONFIG_FILE.name.center(20)})

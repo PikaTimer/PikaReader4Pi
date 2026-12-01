@@ -11,24 +11,26 @@ PikaReader4Pi is a single-process Python app that gives a Raspberry Pi a physica
 There is no build system, test suite, linter config, or requirements file.
 
 - Run (only works on the Pi with the hardware attached): `python3 PikaReader4Pi.py`
-- The first run writes `~/.PikaReader4Pi.cfg` (TOML) with defaults. On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
-- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
+- The first run writes the config file (TOML) with defaults: `~/.PikaReader4Pi.cfg`, or the path in the `PIKAREADER4PI_CONFIG` environment variable (`setup.sh` installs use `/opt/pikareader/config/PikaReader4Pi.cfg`). On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
+- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Config.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
 - `BatteryGauge.py` and `tools/battery_curve_from_log.py` are stdlib-only, so they can be imported and exercised directly on the dev machine (e.g. feed a simulated discharge into `BatteryGauge.update()`).
 - To run it off-device, put fake `smbus2` and `lgpio` modules on `PYTHONPATH`.
   - The useful kind of fake `smbus2` decodes the PCF8574/HD44780 byte stream into a screen and records a timestamp per character.
   - The useful kind of fake `lgpio` delivers injected edges (with bounce) from one dispatch thread with CLOCK_MONOTONIC ns timestamps, like the real one.
   - Also point the config's commands at stubs, e.g. `ntp_stratum = "echo 1"` and `start_cmd` = a fake PikaReader that serves HTTP plus `/events` on one port.
-  - Set `HOME` to a scratch directory so the real `~/.PikaReader4Pi.cfg` is never touched.
+  - Set `HOME` (or `PIKAREADER4PI_CONFIG`) to a scratch location so the real config file is never touched.
 - The target is Raspberry Pi OS Trixie. The code needs Python 3.12+: it uses f-strings with nested same-type quotes such as `f"ws://localhost:{CONFIG["PikaReader"]["port"]}/events"` (PEP 701), plus `match` statements.
 - Runtime dependencies: `websockets`, `requests`, `tomlkit`, `smbus2`, `lgpio` (`python3-lgpio`). RPi.GPIO is not used; on Trixie it only exists as the rpi-lgpio shim. The commands in the config also expect `chronyc` and `gpscsv` (gpsd) on the system.
 
 ## Files
 
 - `PikaReader4Pi.py`: the application.
+- `Config.py`: the config file's location (`CONFIG_FILE`), its defaults (`create_default_config()`) and `load_config()`. It imports only `os`, `pathlib` and `tomlkit`, so `setup.sh` can build a config from the defaults without opening the LCD (which `PikaReader4Pi.py` does at import time). It must also be deployed alongside the main script.
 - `Display.py`: the only code that talks to the LCD (see below). It must be deployed alongside the main script.
 - `Gpio.py`: the buttons, LED and buzzer on native lgpio (see "GPIO" below). It must also be deployed alongside the main script.
 - `BatteryGauge.py`: battery chemistry curves and the % / runtime estimator (see "Battery estimation" below). It must also be deployed alongside the main script.
 - `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
+- `setup.sh`: the guided installer for a stock Raspberry Pi OS Trixie Pi (see "Installer" below).
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -75,7 +77,7 @@ There is no build system, test suite, linter config, or requirements file.
 
 1. **Display, then config**:
    - The display starts first, so a config error can be shown on it as "Config Error", followed by exit 1.
-   - `load_config()` builds the defaults from `create_default_config()` and merges any missing tables/keys into the user's existing `~/.PikaReader4Pi.cfg`, keeping their comments (tomlkit). **To add a config option, add it to `create_default_config()`.** Existing installs pick it up automatically on the next run.
+   - `load_config(CONFIG)` (in `Config.py`) builds the defaults from `create_default_config()` and merges any missing tables/keys into the user's existing config file, keeping their comments (tomlkit). **To add a config option, add it to `create_default_config()` in `Config.py`.** Existing installs pick it up automatically on the next run.
 2. **GPIO** (`init_gpio()`): config pins are physical header pins, or BCM numbers if `GPIO.pin_numbering = "bcm"`. A bad pin is shown as "GPIO Error" on the LCD, followed by exit 1.
 3. **Time-sync wait**: `timesync_check()` runs at mid-second until the NTP stratum has been > 0 five times. Meanwhile the Display clock shows the date and time on row 2. `trigger_button.on_press = timecheck_abort` lets the trigger skip the wait.
 4. **Launch PikaReader**: `start_pikareader()` runs `subprocess.Popen(start_cmd)` in its own session (so `killpg` reaches the JVM), with output going to `PikaReader.console_log`. Then the `pikareader_supervisor` thread starts (see Threads). On exit, `shutting_down` is set under `pikareader_lock` (so no restart can race it), then `PikaReader.stop_cmd` runs (default `pkill java`).
@@ -132,8 +134,33 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - **R** is measured from load steps (−ΔV/ΔI between consecutive polls, median of 15) unless `internal_resistance` is set; until then it is a per-chemistry default.
   - The starting % comes from the median voltage of the first 5 polls.
   - The displayed % (`percent`) has 0.6% hysteresis. The ETA uses a 5-min power average, so it doesn't jump when reading starts or stops; below 0.05 W it shows `-:--`.
-- The gauge state is saved to `~/.PikaReader4Pi.battery.json` every 5 min and on exit. It is restored only if it is < 15 min old and the sag-corrected voltage is within 20 mV/cell, so a service restart keeps the estimate and a pack swap does not.
+- The gauge state is saved to `.PikaReader4Pi.battery.json` next to the config file (`BATTERY_STATE_FILE`) every 5 min and on exit. It is restored only if it is < 15 min old and the sag-corrected voltage is within 20 mV/cell, so a service restart keeps the estimate and a pack swap does not.
 - Calibration: with `Battery.log_file` set (on the SD card, not /tmp: a run-down ends in a power cut; rows are fsync'd), one full-charge-to-shutoff run, then `tools/battery_curve_from_log.py` prints `capacity`, `chemistry = "custom"`, `cells` and `custom_curve`.
+
+## Installer (`setup.sh`)
+
+- Run as root on the Pi: `curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.sh | sudo bash`, or `sudo bash setup.sh [--dry-run]`. Bash 4.4+ (Trixie has 5.2); the dev Mac's bash 3.2 can only syntax-check it: `bash -n setup.sh`, plus `shellcheck setup.sh`.
+- It is all functions, with `main "$@"; exit $?` as the last line, so a partial download never runs. Prompts read from `/dev/tty`, because stdin is the script when piped. Output is also logged to `/root/pikareader-setup.log`.
+- Flow:
+  1. Interview, with defaults from detection and from the previous answers.
+  2. Synopsis, then the user types `yes`.
+  3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
+  4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
+  5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
+- Re-running on an installed unit offers "update" (code and jar only) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
+- Layout:
+  - `/opt/pikareader/{app/PikaReader4Pi,lib,bin}` belong to root.
+  - `config`, `db` and `logs` belong to the `pikareader` service user.
+  - The battery status file is `/run/pikareader/status` (systemd `RuntimeDirectory`).
+- Files it manages outside `/opt/pikareader`:
+  - a marked block at the end of `config.txt`
+  - `/etc/chrony/conf.d/pikareader.conf`
+  - `/etc/udev/rules.d/85-pikareader-rtc.rules` (hwclock `--hctosys` when the RTC module loads)
+  - the NM connections `readers`, `primary-dhcp`, `primary-static` and `pikareader-wifi`, with per-reader `/32` host routes at metric 50
+  - the wifi dispatcher script
+  - `/etc/cloud/cloud.cfg.d/99-pikareader.cfg`
+- Other NM connections on a managed port are set to `autoconnect no` (and backed up), never deleted. Files are backed up to `/opt/pikareader/backup/<timestamp>/` before they are edited.
+- Env overrides: `PR4PI_REPO`, `PR4PI_REF`, `PR4PI_SRC` (install from a local directory), `PIKAREADER_REPO`, `PIKAREADER_RELEASE`, `PIKAREADER_JAR`, `PIKA_SETUP_SKIP_PI_CHECK`.
 
 ## Known open work
 

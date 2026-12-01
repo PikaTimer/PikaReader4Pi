@@ -4,6 +4,23 @@ This is a high level overview of how to prepare a Raspberry Pi to run the PikaRe
 
 All commands below are run as the normal user you created in the imager (the examples use `pi`), with `sudo` where needed.
 
+## Automated install (recommended)
+On a freshly imaged Raspberry Pi OS Trixie Lite (64-bit) Pi with internet access, run:
+```
+curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.sh | sudo bash
+```
+The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers and networks), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
+* turns on full data journaling for the root filesystem
+* sets up I2C, the GPS and PPS, the RTC and chrony
+* sets up the reader network, the optional DHCP-with-static-fallback, and wifi
+* installs Java, PikaReader and PikaReader4Pi under `/opt/pikareader`
+* writes both config files
+* enables the `pikareader4pi` service
+
+If it needs a reboot part way through, it tells you to run `sudo bash /root/pikareader-setup.sh` afterwards to finish. Run `sudo bash /opt/pikareader/bin/setup.sh` later to update the software or change the setup.
+
+The rest of this page, and the next two, describe the same steps done by hand.
+
 # Physical Hardware
 We recommend a Raspberry Pi 4b with 1G of ram, or a newer Raspberry Pi 5 based system. PikaReader does not need much ram, so a 1G or 2G system is more than enough. It does not need much CPU either: at full load, with around 1000 raw reads/s, the system uses one of the four cores on a Raspberry Pi 4b.
 
