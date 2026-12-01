@@ -31,6 +31,7 @@ There is no build system, test suite, linter config, or requirements file.
 - `BatteryGauge.py`: battery chemistry curves and the % / runtime estimator (see "Battery estimation" below). It must also be deployed alongside the main script.
 - `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
 - `setup.sh`: the guided installer for a stock Raspberry Pi OS Trixie Pi (see "Installer" below).
+- `wiki/`: the source of the GitHub wiki. `.github/workflows/publish-wiki.yml` mirrors it to the wiki on every push to `main` (or by hand, with a dry-run option), so a page missing from `wiki/` is deleted from the wiki and web-editor edits are overwritten. The action is pinned by SHA to github-wiki-action v5.0.6; never use v5.0.5 (it could wipe the wiki).
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.

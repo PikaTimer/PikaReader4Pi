@@ -1,0 +1,1 @@
+This wiki is published from the [`wiki/` folder](https://github.com/PikaTimer/PikaReader4Pi/tree/main/wiki) of the PikaReader4Pi repository. Edits made here are overwritten; open a pull request against `wiki/` instead.
