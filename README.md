@@ -45,6 +45,9 @@ exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_
 ```
 After a restart, PikaReader's console output is appended to `console_log` below a banner, so the crash's output is kept.
 
+The design files for an optional custom HAT (connectors, GPS and RTC on one board) are in [`assets`](assets/README.md).
+The [GPIO Wiring](https://github.com/PikaTimer/PikaReader4Pi/wiki/GPIO-Wiring) wiki page compares it with the other ways to wire a unit.
+
 See the wiki pages at https://github.com/PikaTimer/PikaReader4Pi/wiki for more details.
 
 ## Usage:

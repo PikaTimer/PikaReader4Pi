@@ -28,7 +28,17 @@ PikaReader4Pi waits until chrony reports a stratum above 0. Press the trigger bu
 ## No GPS fix (the clock indicator never shows `G`)
 * Check the GPS on its own with `cgps`. A first fix can take several minutes, and it needs a view of the sky (use the external antenna in the case).
 * **USB-3 interference**: a device in a blue USB-3 port, including a USB network adapter, can drown out the GPS signal. Move it to a USB-2 port.
+* **Custom HAT with the on-board GPS**: it only works with an active antenna on J12. The green FIX LED is on while it has a 3D fix.
 * Check the PPS with `sudo ppstest /dev/pps0` and the chrony sources with `chronyc sources`. The PPS source should be selected (`*`).
+
+## The custom HAT's GPS sends nothing at all
+This is for the on-board GPS (Quectel LC76G) only. Run `gpspipe -r -n 20`. If it prints lines that start with `$G`, the GPS is working and doesn't need a reset, even if it has no fix (which is normal indoors). If there are none, the GPS may not have restarted cleanly after a very quick unplug and replug. Either unplug the unit for a few seconds, or reset the GPS:
+```
+sudo pinctrl set 7 op dl; sleep 0.2; sudo pinctrl set 7 ip pn
+```
+
+## The clock is exactly one second out
+The NMEA `offset` in the chrony settings is too far from the real value, so chrony puts the GPS pulse on the wrong second. See [Measuring the NMEA offset](Prepping-the-Raspberry-PI#measuring-the-nmea-offset).
 
 ## The buttons, LED or buzzer don't work
 * **"GPIO Error"** on the LCD: a pin in `[GPIO]` is not a usable GPIO, or `pin_numbering` doesn't match the numbers you used. The reason is on the LCD and in the log.

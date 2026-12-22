@@ -32,6 +32,7 @@ There is no build system, test suite, linter config, or requirements file.
 - `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
 - `setup.sh`: the guided installer for a stock Raspberry Pi OS Trixie Pi (see "Installer" below).
 - `wiki/`: the source of the GitHub wiki. `.github/workflows/publish-wiki.yml` mirrors it to the wiki on every push to `main` (or by hand, with a dry-run option), so a page missing from `wiki/` is deleted from the wiki and web-editor edits are overwritten. The action is pinned by SHA to github-wiki-action v5.0.6; never use v5.0.5 (it could wipe the wiki).
+- `assets/`: the custom HAT's design files (v3.0, not built yet). `assets/README.md` is the only full HAT document; the wiki's GPIO Wiring page summarises it. The wiki keeps its own copies of the two board renders in `wiki/images/`, so update both when the design changes.
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -148,19 +149,24 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
   4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
   5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
+- GPS (`iv_gps`): `A_GPS_MODEL` is `adafruit` (shown as "Adafruit / PA1616D", 9600 baud) or `lc76g` ("Quectel LC76G", the HAT v3.0's on-board GPS, 115200 baud). Read it with `gps_model` / `gps_offset`, because answers saved by older versions don't have it.
+  - `A_GPS_OFFSET` is chrony's NMEA offset, 0.200 or 0.100 by default. On a re-run `gps_current_offset` takes it from the chrony drop-in, so a hand-measured value is kept.
+  - The LC76G's reset line is on GPIO 7. `gps_reset` uses it for recovery only: when `b_check_gps` hears nothing and the user picks "look again". Don't reset at boot (the GPS is already searching for satellites by then), and release the pin with `pn`, not `pu` (the module pulls it up to 1.8 V).
+  - `b_write_gps_doc` writes `/opt/pikareader/doc/gps-offset.txt`, the steps for measuring the offset. The same steps are in the wiki (Prepping page) and `assets/README.md`: keep the three in step.
 - PikaRelay (`iv_relay`): optional. It writes `[Remote]` in `PikaReader.toml`.
   - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
   - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
   - `A_RELAY_SECRET` is kept out of the answers file (like `A_WIFI_PSK`). `config/` is 750 because PikaReader rewrites its config as 644.
 - Re-running on an installed unit offers "update" (code and jar only) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
-  - `/opt/pikareader/{app/PikaReader4Pi,lib,bin}` belong to root.
+  - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
   - `config`, `db` and `logs` belong to the `pikareader` service user.
   - The battery status file is `/run/pikareader/status` (systemd `RuntimeDirectory`).
   - The unit's `WorkingDirectory` and `LG_WD` are also `/run/pikareader`. lgpio creates its notification FIFOs (`.lgd-nfy*`) in `LG_WD` and opens them relative to the cwd, so both must point at a directory the service user can write. The root-owned app dir gives `xCreatePipe: Can't set permissions` and a crash on `import lgpio`.
 - Files it manages outside `/opt/pikareader`:
   - a marked block at the end of `config.txt`
   - `/etc/chrony/conf.d/pikareader.conf`
+  - `/etc/default/gpsd`
   - `/etc/udev/rules.d/85-pikareader-rtc.rules` (hwclock `--hctosys` when the RTC module loads)
   - the NM connections `readers`, `primary-dhcp`, `primary-static` and `pikareader-wifi`, with per-reader `/32` host routes at metric 50
   - the wifi dispatcher script
@@ -174,3 +180,4 @@ See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
 - Switching to Python `logging`.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
+- Testing HAT v3.0 on hardware once a board exists: the first-board checks in `assets/README.md`, the LC76G's NMEA offset (0.100 is an estimate), and the GPS reset (`gps_reset`).

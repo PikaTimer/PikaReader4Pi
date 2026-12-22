@@ -75,6 +75,7 @@ STASH=/root/pikareader-setup.sh               # copy of this script for the post
 LOG_FILE=/root/pikareader-setup.log
 MOTD_NOTICE=/etc/motd.d/pikareader-setup
 CHRONY_DROPIN=/etc/chrony/conf.d/pikareader.conf
+GPS_DOC=$BASE/doc/gps-offset.txt              # how to measure the NMEA offset, for later reference
 RTC_UDEV_RULE=/etc/udev/rules.d/85-pikareader-rtc.rules
 WIFI_DISPATCHER=/etc/NetworkManager/dispatcher.d/99-wifi-exclusive.sh
 OUR_MARK="Written by PikaReader4Pi setup.sh"
@@ -298,6 +299,11 @@ v_cells0()  { int_between "$1" 0 40 && return 0; note "Enter the number of cells
 v_posnum() {
     if [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]] && [[ ! $1 =~ ^0+([.]0+)?$ ]]; then return 0; fi
     note "Enter a number greater than 0, e.g. 24 or 12.8."
+    return 1
+}
+v_offset() {
+    if [[ $1 =~ ^[+-]?0?[.][0-9]+$|^[+-]?0$ ]] && awk -v o="$1" 'BEGIN { exit !(o >= -0.9 && o <= 0.9) }'; then return 0; fi
+    note "Enter seconds from -0.9 to 0.9, e.g. 0.140 for 140 ms."
     return 1
 }
 BOARD_GPIO_PINS=" 3 5 7 8 10 11 12 13 15 16 18 19 21 22 23 24 26 27 28 29 31 32 33 35 36 37 38 40 "
@@ -938,11 +944,48 @@ iv_battery() {
     ask_yn A_BAT_LOG "Log battery readings for a calibration run (to $BASE/logs/battery.csv)?" "${A_BAT_LOG:-n}"
 }
 
+# Labels for A_GPS_MODEL (adafruit or lc76g; unset in answers saved by older versions of this script)
+GPS_LABEL_ADAFRUIT="Adafruit / PA1616D"
+GPS_LABEL_LC76G="Quectel LC76G"
+gps_model()          { printf '%s' "${A_GPS_MODEL:-adafruit}"; }
+gps_label()          { if [[ $(gps_model) == lc76g ]]; then printf '%s' "$GPS_LABEL_LC76G"; else printf '%s' "$GPS_LABEL_ADAFRUIT"; fi; }
+gps_default_offset() { if [[ $(gps_model) == lc76g ]]; then echo 0.100; else echo 0.200; fi; }
+gps_offset()         { printf '%s' "${A_GPS_OFFSET:-$(gps_default_offset)}"; }
+
+# The NMEA offset chrony uses now, which may have been edited by hand after measuring it. Prints
+# nothing while the PPS line is commented out: the offset is then only a placeholder.
+gps_current_offset() {
+    [[ -f $CHRONY_DROPIN ]] || return 0
+    awk '/^[[:space:]]*refclock[[:space:]]+PPS/ { pps = 1 }
+        /^[[:space:]]*refclock[[:space:]]+SHM/ { for (i = 1; i < NF; i++) if ($i == "offset") o = $(i + 1) }
+        END { if (pps && o != "") print o }' "$CHRONY_DROPIN"
+}
+
+iv_gps() {
+    local label prev cur
+    prev=$(gps_model)
+    ask_choice label "Which GPS is it?" "$(gps_label)" \
+        "$GPS_LABEL_ADAFRUIT|the Adafruit Ultimate GPS HAT, or another PA1616D-type GPS at 9600 baud" \
+        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT v3.0"
+    if [[ $label == "$GPS_LABEL_LC76G" ]]; then A_GPS_MODEL=lc76g; else A_GPS_MODEL=adafruit; fi
+    if [[ $A_GPS_MODEL != "$prev" ]]; then
+        A_GPS_OFFSET=''
+    else
+        cur=$(gps_current_offset)
+        if [[ -n $cur ]]; then A_GPS_OFFSET=$cur; fi
+    fi
+    say "The NMEA offset is how late the GPS's time messages arrive. $(gps_default_offset) s is a starting value for"
+    note "this GPS: measure it once the unit is running. Setup leaves the instructions in"
+    note "$GPS_DOC"
+    ask A_GPS_OFFSET "NMEA offset in seconds" "$(gps_offset)" v_offset
+}
+
 iv_time() {
     section "Time sources"
     say "The GPS (the Adafruit Ultimate GPS HAT, or the GPS on the PikaReader4Pi HAT) uses the serial port"
     note "on pins 8/10 and sends its PPS pulse on GPIO 4 (pin 7)."
     ask_yn A_GPS "Is a GPS fitted?" "${A_GPS:-y}"
+    if [[ $A_GPS == y ]]; then iv_gps; fi
     local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC, or the RTC on the PikaReader4Pi HAT)")
     if (( PI_GEN == 5 )); then opts+=("pi5|the Pi 5's built-in RTC, with its backup battery fitted"); fi
     opts+=("none|no battery-backed clock")
@@ -1427,7 +1470,7 @@ synopsis() {
     if [[ $A_GPS == y ]]; then
         bullet "Serial console off, serial port on, for the GPS; dtoverlay=pps-gpio,gpiopin=4"
         if (( PI_GEN == 4 )); then bullet "dtoverlay=disable-bt (gives the GPS the full UART on a Pi 4)"; fi
-        bullet "gpsd reads /dev/serial0 and /dev/pps0"
+        bullet "GPS: $(gps_label); gpsd reads /dev/serial0 and /dev/pps0"
     fi
     case $A_RTC in
         ds3231) bullet "dtoverlay=i2c-rtc,ds3231$( (( PI_GEN == 5 )) && echo "; the Pi 5's built-in RTC is turned off (dtparam=rtc=off)"); remove fake-hwclock; set the clock from the RTC at boot" ;;
@@ -1470,7 +1513,8 @@ synopsis() {
 
     say "${C_B}Time${C_0}"
     if [[ $A_GPS == y ]]; then
-        bullet "Check that the GPS sends data, then add the GPS (NMEA + PPS) to chrony ($CHRONY_DROPIN)"
+        bullet "Check that the GPS sends data, then add the GPS (NMEA + PPS) to chrony ($CHRONY_DROPIN), NMEA offset $(gps_offset) s"
+        bullet "Write the instructions for measuring the NMEA offset to $GPS_DOC"
     fi
     if [[ $A_RTC != none ]]; then
         bullet "Check the RTC, then add 'local stratum 8' to chrony"
@@ -1842,9 +1886,23 @@ b_check_rtc() {
     fi
 }
 
+# Reset an LC76G that sends nothing: its reset line (active low) is on GPIO 7. This is for recovery
+# only. Don't do it at boot: the GPS is already searching for satellites by then.
+gps_reset() {
+    info "Resetting the GPS"
+    if ! pinctrl set 7 op dl; then
+        warn "Couldn't reset the GPS (is the pinctrl command there? It's in the raspi-utils package)."
+        return 0
+    fi
+    sleep 0.2
+    # pn: no pull, because the module has its own pull-up to 1.8 V
+    pinctrl set 7 ip pn || warn "Couldn't release the GPS's reset line (GPIO 7). Unplug the unit for a few seconds."
+}
+
 b_check_gps() {
     if [[ $A_GPS != y ]]; then return 0; fi
-    local nmea c fix
+    local nmea c fix again="look again"
+    if [[ $(gps_model) == lc76g ]]; then again="reset the GPS and look again"; fi
     while :; do
         nmea=0
         if [[ ! -e /dev/serial0 ]]; then
@@ -1861,13 +1919,14 @@ b_check_gps() {
         fi
         warn "Nothing heard from the GPS on /dev/serial0."
         ask_choice c "What now?" retry \
-            "retry|look again" \
+            "retry|$again" \
             "nogps|carry on without the GPS" \
             "quit|stop here and finish later"
         case $c in
             nogps) A_GPS=n; save_state post-reboot; return 0 ;;
             quit)  prepare_resume; say "Run  sudo bash $STASH  to continue."; exit 1 ;;
         esac
+        if [[ $(gps_model) == lc76g ]]; then gps_reset; fi
     done
     local pulses=0
     if [[ -e /dev/pps0 ]]; then pulses=$(timeout 5 ppstest /dev/pps0 2>/dev/null | grep -c assert || true); fi
@@ -1884,12 +1943,68 @@ b_check_gps() {
     esac
 }
 
+b_write_gps_doc() {
+    if [[ $A_GPS != y ]]; then rm -f "$GPS_DOC"; return 0; fi
+    install -d -o root -g root -m 755 "${GPS_DOC%/*}"
+    put_file "$GPS_DOC" 644 root:root <<EOF
+Measuring the GPS's NMEA offset
+===============================
+$OUR_MARK, $(date +%F)
+
+This unit's GPS:      $(gps_label)
+Offset set by setup:  $(gps_offset) s
+chrony settings:      $CHRONY_DROPIN
+
+The GPS's pulse (PPS) marks the exact start of each second. Its NMEA messages say which second it
+is, but they arrive a fraction of a second late. The "offset" on chrony's NMEA line corrects for
+that. If it is wrong by more than about 0.6 s, the clock can end up exactly one second out.
+
+The steps are the same for every GPS. Only the starting value differs:
+  $GPS_LABEL_ADAFRUIT   0.200   (9600 baud)
+  $GPS_LABEL_LC76G        0.100   (115200 baud)
+Measure it once for each type of unit, on the bench, before a race.
+
+1. Connect the unit to the internet, give the GPS a view of the sky, and wait for a 3D fix:
+     cgps
+
+2. Edit the chrony settings:
+     sudo nano $CHRONY_DROPIN
+   On the "refclock SHM 0" line, change the number after "offset" to 0.0
+   Put a # in front of the "refclock PPS" line.
+   Then restart both services:
+     sudo systemctl restart gpsd chrony
+
+3. Wait at least 30 minutes, keeping the fix. Then run:
+     chronyc sourcestats
+   and read the Offset column on the NMEA line.
+
+4. Edit the file again. Put that number after "offset", in seconds and with the same sign:
+   +140ms becomes 0.140 (and +95ms becomes 0.095).
+   Remove the # from the "refclock PPS" line. Restart both services again:
+     sudo systemctl restart gpsd chrony
+
+5. After a few minutes, check the result:
+     chronyc sources
+   The PPS line should start with #*, and the internet servers should agree with it to within
+   tens of milliseconds. If they are about 1000 ms away, the clock is on the wrong second:
+   measure again.
+
+Notes
+* Measure again after changing the GPS, its baud rate, its NMEA messages or its firmware.
+* Don't use "offset 0.9999" from examples on the web. It shifts the clock by a whole second.
+* Don't add "trust" to the PPS line. Without it, internet servers can outvote a wrong second.
+* Running setup again (sudo bash $INSTALLED_SETUP, "reconfigure") offers the offset in the
+  chrony settings as the default, so press Enter there to keep the one you measured.
+EOF
+    info "Wrote $GPS_DOC"
+}
+
 b_chrony() {
     section "Time sync (chrony)"
     local -a lines=()
     if [[ $A_GPS == y ]]; then
         lines+=("# GPS: NMEA time from gpsd for the seconds, PPS for the precise edge"
-                "refclock SHM 0 refid NMEA offset 0.200 precision 1e-3 poll 3 noselect"
+                "refclock SHM 0 refid NMEA offset $(gps_offset) precision 1e-3 poll 3 noselect"
                 "refclock PPS /dev/pps0 refid PPS lock NMEA poll 3")
     fi
     if [[ $RTC_OK == y ]]; then
@@ -1908,6 +2023,7 @@ b_chrony() {
         rm -f "$CHRONY_DROPIN"
         note "No GPS and no RTC: chrony uses network time only."
     fi
+    b_write_gps_doc
     systemctl restart chrony.service
     sleep 3
     chronyc -n sources || true
@@ -2292,6 +2408,12 @@ finish() {
     bullet "Update or change:    sudo bash $INSTALLED_SETUP"
     bullet "Setup log:           $LOG_FILE"
     if [[ -n $BACKUP_DIR ]]; then bullet "Backups of changed files: $BACKUP_DIR"; fi
+    if [[ ${A_GPS:-n} == y && -f $GPS_DOC ]]; then
+        bullet "GPS offset guide:    $GPS_DOC"
+        say ""
+        say "${C_B}Still to do:${C_0} measure the NMEA offset of the GPS ($(gps_label)), unless you already have."
+        note "The steps are in $GPS_DOC"
+    fi
 }
 
 ########################################################################################
@@ -2356,7 +2478,7 @@ main() {
         case ${STAGE:-} in
             post-reboot)
                 section "Resuming setup after the reboot"
-                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), readers on $A_READER_IF ($A_NET_MODE), GPS: $A_GPS, RTC: $A_RTC"
+                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), readers on $A_READER_IF ($A_NET_MODE), GPS: $( if [[ $A_GPS == y ]]; then gps_label; else echo none; fi ), RTC: $A_RTC"
                 if ! confirm_word "Type yes to continue the setup:"; then say "Stopped. Run  sudo bash $STASH  when you're ready."; exit 0; fi
                 stage_b
                 return 0
