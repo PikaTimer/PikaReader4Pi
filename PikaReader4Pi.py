@@ -468,44 +468,21 @@ def timecheck_abort(press=None):
     time_synced = 11
 
 
-#
-# The rssi is the raw rssi
-# the position is if this is the top char or the bottom one.
+# Read power meter range: one bar at METER_MIN_RSSI, all 16 at METER_MAX_RSSI
+METER_MIN_RSSI = -80
+METER_MAX_RSSI = -45
+
+
 def pwr_map(rssi, position):
-    # The RSSI values are typically -80 (nothing) to -30 (really good)
-    # So we will just add 85 to deal with positive numbers from 5 -> 55
-    # With two characters, there are 18 possible levels (from blank to all filled)
-    # and we end up with 3.125 steps per bar.
-
-    # the code is broken into two halves for the two cells we will fill (top and bottom).
-    # We calculate the total number of cells to fill and then subtract 8 for the top
-    # half before we look up the char to put int that cell.
-
-    rssi = rssi + 85 # now we are dealing with values from 5 -> 55
-    cells = rssi / 3.125 # now we know how many bars to light up
-
+    """The meter character for a raw RSSI (dBm). Each meter is two characters of
+    8 bars stacked; position is "T" for the top one or "B" for the bottom one."""
+    # 16 bars have 15 steps between them (2.33 dB each). Below the minimum is blank.
+    bars = 1 + math.floor((rssi - METER_MIN_RSSI) * 15 / (METER_MAX_RSSI - METER_MIN_RSSI))
     if position == "T":
-        cells -= 8
-
-    match cells:
-        case x if x > 7:
-            return "\x07"
-        case x if x > 6:
-            return "\x06"
-        case x if x > 5:
-            return "\x05"
-        case x if x > 4:
-            return "\x04"
-        case x if x > 3:
-            return "\x03"
-        case x if x > 2:
-            return "\x02"
-        case x if x > 1:
-            return "\x01"
-        case x if x > 0:
-            return "\x00"
-        case _:
-            return " "
+        bars -= 8  # the top character starts once the bottom one is full
+    if bars <= 0:
+        return " "
+    return chr(min(bars, 8) - 1)  # METER_GLYPHS 0-7 are 1-8 bars
 
 
 def pika_request(path, method="GET", timeout=HTTP_TIMEOUT, quiet=False):

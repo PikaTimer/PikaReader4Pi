@@ -122,7 +122,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - Sync indicator at col 11: `G` stratum 1/GPS, `N` network NTP, `L` local clock (stratum 8), `X` no sync, `?` unknown.
   - Clock `HH:MM:SS` in cols 12–19, owned by the Display writer.
 - Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled). With exactly one reader, row 3 shows the reader profile's name instead.
-- Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−30 onto glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
+- Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−45 onto 1–16 bars, blank below −80, using glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
 - `set_reading_status()` blanks rows 2–3 when the mode changes.
 
 ### Battery estimation
