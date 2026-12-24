@@ -9,7 +9,7 @@ On a freshly imaged Raspberry Pi OS Trixie Lite (64-bit) Pi with internet access
 ```
 curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.sh | sudo bash
 ```
-The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers and networks), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
+The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers, networks and an optional [PikaRelay](https://github.com/PikaTimer/PikaRelay/) server), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
 * turns on full data journaling for the root filesystem
 * sets up I2C, the GPS and PPS, the RTC and chrony
 * sets up the reader network, the optional DHCP-with-static-fallback, and wifi
@@ -77,7 +77,7 @@ i2cdetect -y 1
 You should see:
 * `27`: the LCD
 * `40`: the INA237
-* `68`: the DS3231 RTC (it shows as `UU` once the RTC driver below has claimed it)
+* `68`: the PiRTC's DS3231, or `51`: the custom HAT's RV-3032 (either one shows as `UU` once the RTC driver below has claimed it)
 
 PikaReader4Pi expects the LCD at 0x27 and the INA237 at 0x40.
 
@@ -106,6 +106,14 @@ The main points for this build:
   * `sudo ppstest /dev/pps0` shows one pulse per second (once the GPS has a fix).
   * `cgps` shows the fix.
 
+## Custom HAT GPS (Quectel LC76G)
+The on-board GPS of the custom PikaReader4Pi HAT (see [GPIO Wiring](GPIO-Wiring)) uses the same pins and the same settings as above, with these differences. `setup.sh` takes care of them if you choose **Quectel LC76G** when it asks which GPS is fitted.
+* It sends its data at 115200 baud, not 9600. gpsd finds the speed by itself.
+* It needs an active antenna on the HAT's J12 connector. It has no antenna of its own.
+* It doesn't need a reset at boot: it starts by itself and searches for satellites while the Pi boots. If it ever stops sending data, see [Troubleshooting](Troubleshooting#the-custom-hats-gps-sends-nothing-at-all).
+* Leave SPI turned off (it is off by default), because GPIO 7 (pin 26, the GPS's reset line) is also an SPI pin.
+* Its NMEA offset is different: start with `0.100` in the chrony settings below.
+
 # Time Sync (chrony)
 PikaReader4Pi reads the NTP stratum from `chronyc tracking`. It uses it to show the clock source on the LCD and to decide when the clock is good enough to start PikaReader:
 
@@ -116,7 +124,7 @@ PikaReader4Pi reads the NTP stratum from `chronyc tracking`. It uses it to show 
 | 8 | `L` | No GPS or network: running on the local clock / RTC |
 | 0 | `X` | Not synced |
 
-Add the GPS reference clocks and a local fallback to `/etc/chrony/chrony.conf` (see the article above for tuning the NMEA `offset`):
+Add the GPS reference clocks and a local fallback to `/etc/chrony/chrony.conf` (the `offset` here is the starting value for the Adafruit GPS: see [Measuring the NMEA offset](#measuring-the-nmea-offset)):
 ```
 # GPS: NMEA time from gpsd for the seconds, PPS for the precise edge
 refclock SHM 0 refid NMEA offset 0.200 precision 1e-3 poll 3 noselect
@@ -134,12 +142,48 @@ chronyc sources
 chronyc tracking
 ```
 
+## Measuring the NMEA offset
+The GPS's pulse (PPS) marks the exact start of each second. Its NMEA messages say which second it is, but they arrive a fraction of a second late. The `offset` on the NMEA line corrects for that. If it is wrong by more than about 0.6 s, the clock can end up exactly one second out.
+
+These are starting values. Measure the real one once for each type of unit, on the bench, before a race:
+
+| GPS | Baud rate | Starting `offset` |
+|---|---|---|
+| Adafruit / PA1616D (Adafruit Ultimate GPS HAT) | 9600 | `0.200` |
+| Quectel LC76G (custom HAT's on-board GPS) | 115200 | `0.100` |
+
+The steps are the same for both. If you used `setup.sh`, the settings are in `/etc/chrony/conf.d/pikareader.conf`, and a copy of these steps is on the unit in `/opt/pikareader/doc/gps-offset.txt`.
+1. Connect the unit to the internet, give the GPS a view of the sky, and wait for a 3D fix (`cgps`).
+2. In the chrony settings, change the NMEA `offset` to `0.0` and put a `#` in front of the `refclock PPS` line. Then run `sudo systemctl restart gpsd chrony`.
+3. Wait at least 30 minutes, then run `chronyc sourcestats` and read the Offset column on the NMEA line.
+4. Put that number in as the `offset`, in seconds and with the same sign: `+140ms` becomes `0.140`. Remove the `#` from the `refclock PPS` line, and restart both services again.
+5. After a few minutes, run `chronyc sources`. The PPS line should start with `#*`, and the internet servers should agree with it to within tens of milliseconds. If they are about 1000 ms away, the clock is on the wrong second: measure again.
+
+Measure again if you change the GPS, its baud rate, its NMEA messages or its firmware. Don't use the `offset 0.9999` that many examples on the web have, because it shifts the clock by a whole second. Don't add `trust` to the PPS line: without it, internet servers can outvote a wrong second.
+
 # Setup the RTC (Highly Recommended)
 An accurate time source is critical to the system. GPS sync gives a very accurate time, and NTP is also a very good reference. But sometimes GPS will not work (indoors) and there is no internet connection for NTP. In those cases, a local RTC that is accurate to within a second or two per month will save the day.
 
 The recommended PiRTC uses the DS3231 chip, which has a temperature compensated crystal oscillator (a TCXO). An ordinary RTC can drift by about 5 minutes per month. This one keeps the clock within about a second, even if the unit is powered off for a week or two. Follow the setup guide at https://learn.adafruit.com/adding-a-real-time-clock-to-raspberry-pi. In short: add `dtoverlay=i2c-rtc,ds3231` to `/boot/firmware/config.txt`, remove `fake-hwclock`, and reboot. We highly recommend the version designed to sit on top of the GPIO header (https://www.adafruit.com/product/4282) to save yourself some headaches. Don't forget the CR1220 coin cell battery.
 
 Note to Raspberry Pi 5 users: the Pi 5 has a built-in RTC, but the battery is not included. If you want to use the more accurate DS3231 RTC, disable the built-in RTC first.
+
+## Custom HAT RTC (RV-3032)
+The on-board RTC of the custom PikaReader4Pi HAT v3.1 (see [GPIO Wiring](GPIO-Wiring)) is a Micro Crystal RV-3032, not a DS3231. It is also temperature compensated, and should stay within about 2 seconds over 5 days without power. `setup.sh` does the steps below, except the test, if you choose **rv3032** as the real-time clock. They haven't been tried on a real board yet.
+
+1. Fit a CR1225 coin cell, **+ side up**.
+2. Add `dtoverlay=i2c-rtc,rv3032` to `/boot/firmware/config.txt` (instead of the `ds3231` line), remove `fake-hwclock`, and reboot.
+3. **Turn on the battery backup, once per board.** The chip ships with it off, and until it is on, the clock loses its time whenever the power goes off. The setting is stored in the chip. With the Pi's clock correct (check `date`), run:
+   ```
+   sudo apt install util-linux-extra
+   sudo hwclock --param-set bsm=2
+   sudo hwclock --param-get bsm
+   sudo hwclock --systohc --utc
+   ```
+   The third command must report `0x2`. A read error before the time is first set is normal.
+4. Test it: pull the power for 10 minutes, boot with no network and no GPS antenna, and compare `date` with a phone.
+
+Don't add `backup-switchover-mode=3` to the overlay line: on this chip it turns the battery backup off. Don't set the `trickle-` options either, because the coin cell isn't rechargeable.
 
 # Cooling / Fan
 The fan is powered from the 5 V converter (see [Power Wiring](Power-Wiring)). PikaReader4Pi does not control it.

@@ -12,7 +12,7 @@ There is no build system, test suite, linter config, or requirements file.
 
 - Run (only works on the Pi with the hardware attached): `python3 PikaReader4Pi.py`
 - The first run writes the config file (TOML) with defaults: `~/.PikaReader4Pi.cfg`, or the path in the `PIKAREADER4PI_CONFIG` environment variable (`setup.sh` installs use `/opt/pikareader/config/PikaReader4Pi.cfg`). On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
-- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Config.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
+- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Config.py Log.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
 - `BatteryGauge.py` and `tools/battery_curve_from_log.py` are stdlib-only, so they can be imported and exercised directly on the dev machine (e.g. feed a simulated discharge into `BatteryGauge.update()`).
 - To run it off-device, put fake `smbus2` and `lgpio` modules on `PYTHONPATH`.
   - The useful kind of fake `smbus2` decodes the PCF8574/HD44780 byte stream into a screen and records a timestamp per character.
@@ -25,13 +25,15 @@ There is no build system, test suite, linter config, or requirements file.
 ## Files
 
 - `PikaReader4Pi.py`: the application.
-- `Config.py`: the config file's location (`CONFIG_FILE`), its defaults (`create_default_config()`) and `load_config()`. It imports only `os`, `pathlib` and `tomlkit`, so `setup.sh` can build a config from the defaults without opening the LCD (which `PikaReader4Pi.py` does at import time). It must also be deployed alongside the main script.
+- `Config.py`: the config file's location (`CONFIG_FILE`), its defaults (`create_default_config()`) and `load_config()`. It imports only `logging`, `os`, `pathlib` and `tomlkit`, so `setup.sh` can build a config from the defaults without opening the LCD (which `PikaReader4Pi.py` does at import time). It must also be deployed alongside the main script.
+- `Log.py`: logging to a file and stdout (see "Logging" below). It must also be deployed alongside the main script.
 - `Display.py`: the only code that talks to the LCD (see below). It must be deployed alongside the main script.
 - `Gpio.py`: the buttons, LED and buzzer on native lgpio (see "GPIO" below). It must also be deployed alongside the main script.
 - `BatteryGauge.py`: battery chemistry curves and the % / runtime estimator (see "Battery estimation" below). It must also be deployed alongside the main script.
 - `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
 - `setup.sh`: the guided installer for a stock Raspberry Pi OS Trixie Pi (see "Installer" below).
 - `wiki/`: the source of the GitHub wiki. `.github/workflows/publish-wiki.yml` mirrors it to the wiki on every push to `main` (or by hand, with a dry-run option), so a page missing from `wiki/` is deleted from the wiki and web-editor edits are overwritten. The action is pinned by SHA to github-wiki-action v5.0.6; never use v5.0.5 (it could wipe the wiki).
+- `assets/`: the custom HAT's design files (v3.1, not built yet). `assets/README.md` is the only full HAT document; the wiki's GPIO Wiring page summarises it. The wiki keeps its own copies of the two board renders in `wiki/images/`, so update both when the design changes.
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -52,11 +54,19 @@ There is no build system, test suite, linter config, or requirements file.
   3. The writer sleeps in shrinking steps, then spins for the last 2 ms.
   4. It sends that one character, then any other changed digits.
 
-  The time from each boundary to the end of that write is logged every 10 minutes (p50 / p99 / max).
+  The time from each boundary to the end of that write is logged at debug level every 10 minutes (p50 / p99 / max).
 - **Keep work off the second boundary.**
   - Periodic jobs run at mid-second via `sleep_until(0.5, period)`: the battery poll, the 10 s IP/NTP refresh, and the time-sync checks. Spawning subprocesses or using the shared I2C bus right on the second delays the clock write.
   - `sys.setswitchinterval(0.001)` limits how long the writer waits for the GIL.
   - Busy loops elsewhere must sleep.
+
+## Logging (`Log.py`)
+
+- Use `log = logging.getLogger(...)`, never `print()`. Default level INFO: button presses, status changes and problems. Routine or per-second output is DEBUG. A repeating failure is logged once (or rarely), not on every retry.
+- **All log I/O is on one listener thread** (`QueueHandler` → `QueueListener`), so a slow SD card can't delay the clock write, the trigger or lgpio's callback thread. Don't add handlers that write directly.
+- `Log.init()` runs first and only collects records; `Log.start(CONFIG["Logging"])` writes them once the config is loaded (stdout only if it couldn't be). `atexit` flushes. A bad logging setting or unwritable file is logged and never stops the app.
+- `[Logging]` config: `file` (`~/PikaReader4Pi.log`; `setup.sh` sets `/opt/pikareader/logs/PikaReader4Pi.log`), `level`, `keep` (5). The file is rotated on every start, and at 10 MB. stdout (the journal) gets the same records.
+- `log_status_changes()` compares each websocket STATUS with the last one and logs only differences. A reading/idle change is put down to the start button if `button_request` was set in the last 10 s, else "not from the button".
 
 ## GPIO (`Gpio.py`)
 
@@ -121,7 +131,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - Sync indicator at col 11: `G` stratum 1/GPS, `N` network NTP, `L` local clock (stratum 8), `X` no sync, `?` unknown.
   - Clock `HH:MM:SS` in cols 12–19, owned by the Display writer.
 - Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled). With exactly one reader, row 3 shows the reader profile's name instead.
-- Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−30 onto glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
+- Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−45 onto 1–16 bars, blank below −80, using glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
 - `set_reading_status()` blanks rows 2–3 when the mode changes.
 
 ### Battery estimation
@@ -148,14 +158,27 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
   4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
   5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
-- Re-running on an installed unit offers "update" (code and jar only) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
+- GPS (`iv_gps`): `A_GPS_MODEL` is `adafruit` (shown as "Adafruit / PA1616D", 9600 baud) or `lc76g` ("Quectel LC76G", the HAT v3.x's on-board GPS, 115200 baud). Read it with `gps_model` / `gps_offset`, because answers saved by older versions don't have it.
+  - `A_GPS_OFFSET` is chrony's NMEA offset, 0.200 or 0.100 by default. On a re-run `gps_current_offset` takes it from the chrony drop-in, so a hand-measured value is kept.
+  - The LC76G's reset line is on GPIO 7. `gps_reset` uses it for recovery only: when `b_check_gps` hears nothing and the user picks "look again". Don't reset at boot (the GPS is already searching for satellites by then), and release the pin with `pn`, not `pu` (the module pulls it up to 1.8 V).
+  - `b_write_gps_doc` writes `/opt/pikareader/doc/gps-offset.txt`, the steps for measuring the offset. The same steps are in the wiki (Prepping page) and `assets/README.md`: keep the three in step.
+- RTC: `A_RTC` is `ds3231` (Adafruit PiRTC, 0x68), `rv3032` (the HAT v3.1's on-board RTC, 0x51), `pi5` or `none`. For the first two it is also the `i2c-rtc` overlay parameter; `rtc_label` / `rtc_addr` give the name and address.
+  - The RV-3032 ships with battery switchover off, so it loses the time at power-off. `rtc_enable_bsm` turns it on with `hwclock --param-set bsm=2` (2 = level switching), only if it isn't on already, because it is stored in the chip's EEPROM. Don't use the overlay's `backup-switchover-mode` or `trickle-*` parameters.
+  - The manual steps are in the wiki (Prepping page) and `assets/README.md`: keep them in step.
+- PikaRelay (`iv_relay`): optional. It writes `[Remote]` in `PikaReader.toml`.
+  - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
+  - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
+  - `A_RELAY_SECRET` is kept out of the answers file (like `A_WIFI_PSK`). `config/` is 750 because PikaReader rewrites its config as 644.
+- Re-running on an installed unit offers "update" (code and jar only, plus `b_add_log_setting`, which adds the `[Logging]` file path to a config that has none) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
-  - `/opt/pikareader/{app/PikaReader4Pi,lib,bin}` belong to root.
+  - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
   - `config`, `db` and `logs` belong to the `pikareader` service user.
   - The battery status file is `/run/pikareader/status` (systemd `RuntimeDirectory`).
+  - The unit's `WorkingDirectory` and `LG_WD` are also `/run/pikareader`. lgpio creates its notification FIFOs (`.lgd-nfy*`) in `LG_WD` and opens them relative to the cwd, so both must point at a directory the service user can write. The root-owned app dir gives `xCreatePipe: Can't set permissions` and a crash on `import lgpio`.
 - Files it manages outside `/opt/pikareader`:
   - a marked block at the end of `config.txt`
   - `/etc/chrony/conf.d/pikareader.conf`
+  - `/etc/default/gpsd`
   - `/etc/udev/rules.d/85-pikareader-rtc.rules` (hwclock `--hctosys` when the RTC module loads)
   - the NM connections `readers`, `primary-dhcp`, `primary-static` and `pikareader-wifi`, with per-reader `/32` host routes at metric 50
   - the wifi dispatcher script
@@ -167,5 +190,5 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 
 See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
-- Switching to Python `logging`.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
+- Testing HAT v3.1 on hardware once a board exists: the first-board checks in `assets/README.md`, the LC76G's NMEA offset (0.100 is an estimate), the GPS reset (`gps_reset`), and the RV-3032's battery switchover and drift (`rtc_enable_bsm`).

@@ -18,6 +18,8 @@ git clone https://github.com/PikaTimer/PikaReader4Pi.git
 
 The application is made up of several files, and they must stay together in one directory:
 * `PikaReader4Pi.py`: the application
+* `Config.py`: the config file and its defaults
+* `Log.py`: the log file
 * `Display.py`: the LCD
 * `Gpio.py`: the buttons, LED and buzzer
 * `BatteryGauge.py`: battery % and runtime estimate
@@ -86,7 +88,16 @@ See [Battery Setup and Calibration](Battery-Setup-and-Calibration).
 
 At 100 the buzzer is driven directly, which is the loudest it can go. Below 100 it is driven with PWM, which makes an active buzzer quieter.
 
-If the config file can't be read, the LCD shows "Config Error". A bad battery setting shows "Battery Config" and the reason, and a bad pin shows "GPIO Error". In each case PikaReader4Pi exits, and the full error is in the log (see [Troubleshooting](Troubleshooting)).
+### `[Logging]`
+| Setting | Default | Meaning |
+|---|---|---|
+| `file` | `"~/PikaReader4Pi.log"` | The log file (`""` = none). The installer sets it to `/opt/pikareader/logs/PikaReader4Pi.log`. The service user must be able to write to its directory. |
+| `level` | `"info"` | `"info"` logs button presses, status changes and problems. `"debug"` adds every time-sync check, PikaReader's HTTP answers and the clock timing. `"warning"` and `"error"` log problems only. |
+| `keep` | `5` | How many previous logs to keep |
+
+Every start begins a new log. The previous run's log becomes `PikaReader4Pi.log.1`, the one before that `.2`, and so on. A log that reaches 10 MB is rotated too. The same messages also go to the systemd journal.
+
+If the config file can't be read, the LCD shows "Config Error". A bad battery setting shows "Battery Config" and the reason, and a bad pin shows "GPIO Error". In each case PikaReader4Pi exits, and the full error is in the log (for a config file that can't be read, only in the journal; see [Troubleshooting](Troubleshooting)).
 
 ## 4. Start at boot (systemd)
 Create `/etc/systemd/system/pikareader4pi.service`. Replace `pi` with your username in all three places:
@@ -107,6 +118,8 @@ TimeoutStopSec=30
 [Install]
 WantedBy=multi-user.target
 ```
+
+The service user must be able to write to `WorkingDirectory`, because lgpio creates its notification pipes (`.lgd-nfy*`) there. Otherwise it fails at startup with `xCreatePipe: Can't set permissions`. If the code lives somewhere read-only, add `RuntimeDirectory=pikareader4pi`, `Environment=LG_WD=/run/pikareader4pi` and `WorkingDirectory=/run/pikareader4pi`.
 
 Then enable and start it:
 ```

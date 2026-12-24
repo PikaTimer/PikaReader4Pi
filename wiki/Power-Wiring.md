@@ -20,7 +20,7 @@ The diagram's source is `images/power-wiring.svg` in this wiki. It is plain SVG,
 * Where the Pi's 5v goes in depends on how you make the GPIO connections (see [GPIO Wiring](GPIO-Wiring)):
   * **Directly or with the Pi-EzConnect HAT**: GPIO pin #2 (5v) and pin #6 (GND), as above.
   * **Adafruit Ultimate GPS hat**: you can instead connect the 5v supply to the 5v and GND rails along the edge of the GPS hat board.
-  * **Custom PikaReader4Pi HAT**: connect the 5v supply to the HAT's **J9** connector (JST-XH, + on pin 1). For more than about 15 W on the 5v side, use the **J10** pads (18 AWG wires) instead, or as well.
+  * **Custom PikaReader4Pi HAT**: connect the 5v supply to the HAT's **J9** screw terminal (5V on the left, GND on the right, 20-26 AWG wire). For more than about 3 A (15 W) on the 5v side, solder 18 AWG wires to the **J10** pads instead. The HAT has no fuse, so put one in the supply lead.
 * Feeding 5v into the GPIO header bypasses the Pi's USB-C input protection, and there is no reverse-polarity protection. Use a good quality regulated converter, check the polarity before you power up, and **don't plug in USB-C power at the same time**.
 
 ## Fan

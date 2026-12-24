@@ -1,7 +1,11 @@
 # Troubleshooting
 
 ## Where to look
-* **PikaReader4Pi's log**: `journalctl -u pikareader4pi -f` (add `-b` for this boot only, or `-b -1` for the previous boot). Button presses, trigger timing, battery messages, I2C errors and PikaReader restarts are all logged here.
+* **PikaReader4Pi's log**: `/opt/pikareader/logs/PikaReader4Pi.log` if you used the installer, otherwise `~/PikaReader4Pi.log` (the `file` setting in `[Logging]`). It has the button presses, trigger timing, status changes (reading / idle, readers, antennas, reader profile, network, time sync), battery messages, I2C errors and PikaReader restarts.
+  * Every start begins a new log. The previous 5 are kept as `PikaReader4Pi.log.1` (the newest) to `.5`. If PikaReader4Pi keeps failing at startup, systemd restarts it every 5 seconds, which soon replaces the older logs: copy any you need.
+  * `reading -> idle (not from the button)` means something else stopped the readers, such as the web UI, PikaRelay or the timing software.
+  * For more detail, set `level = "debug"` in `[Logging]` and restart PikaReader4Pi.
+  * `journalctl -u pikareader4pi -f` shows the same messages live. Look there if the LCD shows "Config Error", because the log file's location isn't known until the config is read.
 * **PikaReader's console output**: `/tmp/PikaReader.console.log` (the `console_log` setting). Each automatic restart adds a `==== PikaReader4Pi restarting PikaReader ... ====` banner with the reason, below the output of the run that failed. `/tmp` is cleared at boot, so copy the file before rebooting if you need it.
 * **JVM crash reports**: `/tmp/PikaReader_hs_err_*.log` (if your launcher uses the example `-XX:ErrorFile` setting).
 * **Kernel out-of-memory kills**: `sudo dmesg | grep -i -e oom -e killed`.
@@ -28,7 +32,23 @@ PikaReader4Pi waits until chrony reports a stratum above 0. Press the trigger bu
 ## No GPS fix (the clock indicator never shows `G`)
 * Check the GPS on its own with `cgps`. A first fix can take several minutes, and it needs a view of the sky (use the external antenna in the case).
 * **USB-3 interference**: a device in a blue USB-3 port, including a USB network adapter, can drown out the GPS signal. Move it to a USB-2 port.
+* **Custom HAT with the on-board GPS**: it only works with an active antenna on J12. The green FIX LED is on while it has a 3D fix.
 * Check the PPS with `sudo ppstest /dev/pps0` and the chrony sources with `chronyc sources`. The PPS source should be selected (`*`).
+
+## The custom HAT's GPS sends nothing at all
+This is for the on-board GPS (Quectel LC76G) only. Run `gpspipe -r -n 20`. If it prints lines that start with `$G`, the GPS is working and doesn't need a reset, even if it has no fix (which is normal indoors). If there are none, the GPS may not have restarted cleanly after a very quick unplug and replug. Either unplug the unit for a few seconds, or reset the GPS:
+```
+sudo pinctrl set 7 op dl; sleep 0.2; sudo pinctrl set 7 ip pn
+```
+
+## The clock is exactly one second out
+The NMEA `offset` in the chrony settings is too far from the real value, so chrony puts the GPS pulse on the wrong second. See [Measuring the NMEA offset](Prepping-the-Raspberry-PI#measuring-the-nmea-offset).
+
+## The clock is wrong after the power has been off
+With no GPS or network, the time comes from the RTC. A second or two of drift after a few days off is normal. If it is out by much more:
+* Check the RTC with `sudo hwclock -r`, and check that its coin cell is fitted, + side up, and not flat.
+* **Custom HAT v3.1**: its RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
+* Leave the unit on for at least 15 minutes with a GPS fix or a network. chrony copies the time to the RTC about every 11 minutes.
 
 ## The buttons, LED or buzzer don't work
 * **"GPIO Error"** on the LCD: a pin in `[GPIO]` is not a usable GPIO, or `pin_numbering` doesn't match the numbers you used. The reason is on the LCD and in the log.

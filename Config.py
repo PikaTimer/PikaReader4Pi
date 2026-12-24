@@ -20,10 +20,13 @@ Kept apart from PikaReader4Pi.py (which opens the LCD as soon as it is imported)
 free of hardware imports, so setup.sh can build a config file from these defaults.
 """
 
+import logging
 import os
 from pathlib import Path
 
 import tomlkit
+
+log = logging.getLogger(__name__)
 
 # The config file. setup.sh installs put it in /opt/pikareader/config and point
 # PIKAREADER4PI_CONFIG at it from the systemd unit.
@@ -90,6 +93,14 @@ def create_default_config():
     buzzer.add("read_vol", 100)
     doc.add("Buzzer", buzzer)
 
+    # Logging
+    logs = tomlkit.table()
+    logs.add(tomlkit.comment("Logging Settings"))
+    logs.add("file", tomlkit.item("~/PikaReader4Pi.log").comment("This run's log; the previous ones are .1 (newest), .2, ... (\"\" = no file)"))
+    logs.add("level", tomlkit.item("info").comment("\"debug\", \"info\", \"warning\" or \"error\""))
+    logs.add("keep", tomlkit.item(5).comment("Previous logs to keep. A new log is started on every start"))
+    doc.add("Logging", logs)
+
     return doc
 
 def load_config(target):
@@ -121,7 +132,7 @@ def load_config(target):
 
         # Scenario 3: If missing items were injected, save the file back without ruining comments
         if is_updated:
-            print("Updating config file with missing values...", flush=True)
+            log.info("Updating %s with missing values", CONFIG_FILE)
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 f.write(config.as_string())
 

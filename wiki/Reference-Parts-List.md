@@ -26,9 +26,9 @@ A Raspberry Pi 5 also works. PikaReader4Pi finds the Pi 5's GPIO chip automatica
 ### RTC and GPS Module for TimeSync:
 * GPS Hat | $30 | https://www.adafruit.com/product/2324
 * GPIO Stacking Header | $3 | https://www.adafruit.com/product/2223
-* Optional: 28db GPS Antenna| $8 | https://www.amazon.com/dp/B0C3H6BKHC
+* 28db GPS Antenna (optional with the GPS Hat, required with the custom HAT's on-board GPS)| $8 | https://www.amazon.com/dp/B0C3H6BKHC
 * DS3231 Based TCXO RTC | $15 | https://www.adafruit.com/product/4282
-* CR1220 coin cell for the GPS hat and the RTC
+* CR1220 coin cells for the GPS hat and the RTC (one each)
 
 ### 2nd NIC for dedicated link to the RFID Reader:
 * USB Ethernet | $12 | https://www.amazon.com/dp/B00MYTSN18
@@ -75,7 +75,9 @@ There are three ways to connect the buttons, LCD, buzzer and sensors to the Pi. 
 
 **C: Custom PikaReader4Pi HAT** (the design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the repository):
 * PCB from OSH Park or another fab | ~$6-10 per board
-* Parts from the BOM in the HAT's assembly package. The on-board GPS and RTC are optional: they replace the GPS HAT and the PiRTC listed above.
+* Parts from the BOM in the HAT's assembly package | ~$20 per board for a full build, when you build 20. The on-board GPS and RTC are optional: they replace the GPS HAT and the PiRTC listed above. The BOM includes the GPIO stacking header.
+* For the on-board GPS: a 50 Ω u.FL to SMA adapter cable, and the 28db GPS antenna listed above
+* For the on-board RTC: a CR1225 coin cell (a CR1220 also fits)
 * JST-XH housings, crimp contacts and a crimp tool for the harnesses
 
 

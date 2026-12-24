@@ -1,3 +1,4 @@
+
 #!/usr/bin/env bash
 #
 # Copyright (C) 2026 John Garner <segfaultcoredump@gmail.com>
@@ -66,6 +67,7 @@ LAUNCHER=$BASE/bin/PikaReader.sh
 INSTALLED_SETUP=$BASE/bin/setup.sh
 PR_CONFIG=$BASE/config/PikaReader.toml
 P4_CONFIG=$BASE/config/PikaReader4Pi.cfg
+P4_LOG=$BASE/logs/PikaReader4Pi.log
 STATUS_FILE=/run/pikareader/status
 ETC_DIR=/etc/pikareader
 ANSWERS_FILE=$ETC_DIR/setup-answers.conf      # root-owned: it is sourced by root on a re-run
@@ -74,6 +76,7 @@ STASH=/root/pikareader-setup.sh               # copy of this script for the post
 LOG_FILE=/root/pikareader-setup.log
 MOTD_NOTICE=/etc/motd.d/pikareader-setup
 CHRONY_DROPIN=/etc/chrony/conf.d/pikareader.conf
+GPS_DOC=$BASE/doc/gps-offset.txt              # how to measure the NMEA offset, for later reference
 RTC_UDEV_RULE=/etc/udev/rules.d/85-pikareader-rtc.rules
 WIFI_DISPATCHER=/etc/NetworkManager/dispatcher.d/99-wifi-exclusive.sh
 OUR_MARK="Written by PikaReader4Pi setup.sh"
@@ -259,6 +262,31 @@ v_unitid() {
     note "Use letters, digits, '.', '_' and '-', starting with a letter or digit, up to 64 characters."
     return 1
 }
+v_relay_url() {
+    if (( ${#1} <= 2048 )) && [[ $1 =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ ]]; then
+        if [[ ${1,,} == http://* ]]; then
+            note "Plain http:// works, but https:// is better: the API key and secret go with every request."
+        fi
+        return 0
+    fi
+    note "Enter an http:// or https:// address with no spaces, '?' or '#', e.g. https://relay.example.com"
+    return 1
+}
+# PikaRelay API keys and secrets: printable ASCII, no spaces, up to 128 characters
+v_relay_cred() {
+    local LC_ALL=C
+    [[ $1 =~ ^[[:graph:]]{1,128}$ ]]
+}
+v_relay_key() {
+    v_relay_cred "$1" && return 0
+    note "Paste the key from the relay's Admin page: no spaces, up to 128 characters."
+    return 1
+}
+v_relay_secret() {
+    v_relay_cred "$1" && return 0
+    note "Paste the secret shown when the key was created: no spaces, up to 128 characters."
+    return 1
+}
 v_tz() {
     if [[ -n $1 && $1 != *..* && -f /usr/share/zoneinfo/$1 ]]; then return 0; fi
     note "Not a known timezone. Examples: America/Denver, Europe/London, UTC."
@@ -272,6 +300,11 @@ v_cells0()  { int_between "$1" 0 40 && return 0; note "Enter the number of cells
 v_posnum() {
     if [[ $1 =~ ^[0-9]+([.][0-9]+)?$ ]] && [[ ! $1 =~ ^0+([.]0+)?$ ]]; then return 0; fi
     note "Enter a number greater than 0, e.g. 24 or 12.8."
+    return 1
+}
+v_offset() {
+    if [[ $1 =~ ^[+-]?0?[.][0-9]+$|^[+-]?0$ ]] && awk -v o="$1" 'BEGIN { exit !(o >= -0.9 && o <= 0.9) }'; then return 0; fi
+    note "Enter seconds from -0.9 to 0.9, e.g. 0.140 for 140 ms."
     return 1
 }
 BOARD_GPIO_PINS=" 3 5 7 8 10 11 12 13 15 16 18 19 21 22 23 24 26 27 28 29 31 32 33 35 36 37 38 40 "
@@ -628,6 +661,51 @@ config_txt_block() {
     rm -f "$tmp"
 }
 
+# toml_str VALUE: VALUE as a TOML basic string (the values are printable ASCII, so only \ and " need escaping)
+toml_str() {
+    local s=${1//\\/\\\\}
+    printf '"%s"' "${s//\"/\\\"}"
+}
+
+# relay_probe URL [KEY SECRET]: ask a PikaRelay for this unit's commands (GET /commands/{UnitID},
+# which changes nothing) and print one word: ok, auth (401), role (403: not a reader key),
+# notsetup (503), badurl (anything else) or unreachable.
+relay_probe() {
+    local url=$1 key=${2:-} secret=${3:-} body code hdr=''
+    local -a opts=()
+    if ! command -v curl >/dev/null; then echo unreachable; return 0; fi
+    # The credentials go in on stdin, so they never show up in ps
+    if [[ -n $key ]]; then
+        printf -v hdr 'X-Pika-Key: %s\nX-Pika-Secret: %s\n' "$key" "$secret"
+        opts=(-H @-)
+    fi
+    body=$(mktemp)
+    code=$(printf '%s' "$hdr" |
+        curl -sS -m 8 -o "$body" -w '%{http_code}' "${opts[@]}" "$url/commands/$A_UNIT_ID" 2>/dev/null) || code=000
+    case $code in
+        200) if grep -q '"commands"' "$body"; then echo ok; else echo badurl; fi ;;
+        401) echo auth ;;
+        403) echo role ;;
+        503) echo notsetup ;;
+        000) echo unreachable ;;
+        *)   echo badurl ;;
+    esac
+    rm -f "$body"
+}
+
+# pr_remote_current: the [Remote] settings in the current PikaReader config, as four NUL-terminated
+# fields (Enabled true/false, URL, Key, Secret). Prints nothing if there's no readable config.
+pr_remote_current() {
+    [[ -r $PR_CONFIG ]] || return 0
+    python3 - "$PR_CONFIG" <<'PY' 2>/dev/null || true
+import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    r = tomllib.load(f).get("Remote", {})
+fields = ["true" if r.get("Enabled") is True else "false"] + [str(r.get(k, "")) for k in ("URL", "Key", "Secret")]
+sys.stdout.write("".join(v + "\0" for v in fields))
+PY
+}
+
 boot_files_sum() { cat "$CONFIG_TXT" "$CMDLINE_TXT" /etc/fstab 2>/dev/null | sha256sum; }
 
 ########################################################################################
@@ -642,7 +720,7 @@ save_answers() {
         echo "# PikaReader4Pi setup answers, $(date -Is). Written by setup.sh; used as defaults on a re-run."
         if [[ -n $stage ]]; then printf 'STAGE=%q\n' "$stage"; fi
         for v in "${!A_@}"; do
-            if [[ $secrets == n && $v == A_WIFI_PSK ]]; then continue; fi
+            if [[ $secrets == n && ( $v == A_WIFI_PSK || $v == A_RELAY_SECRET ) ]]; then continue; fi
             if [[ $v =~ ^A_READER_(TYPE|IP|POWER)_([0-9]+)$ ]] && (( BASH_REMATCH[2] > ${A_READER_COUNT:-0} )); then continue; fi
             printf '%s=%q\n' "$v" "${!v}"
         done
@@ -762,8 +840,8 @@ check_internet() {
 
 iv_hostname() {
     section "Unit name"
-    say "The hostname is also this unit's ID: PikaReader reports it to the timing software,"
-    say "and the LCD shows it, so every unit needs its own short name, e.g. pr4-01."
+    say "The unit ID defaults to the hostname in upper case (pr4-01 -> PR4-01). PikaReader reports"
+    say "it to the timing software and the LCD shows it, so every unit needs its own short name."
     say "Current hostname: $CURRENT_HOSTNAME"
     local def=${A_HOSTNAME:-$CURRENT_HOSTNAME} old_host=${A_HOSTNAME:-$CURRENT_HOSTNAME}
     if ! v_hostname "$def" >/dev/null; then def=''; fi
@@ -771,8 +849,11 @@ iv_hostname() {
     if (( ${#A_HOSTNAME} > 8 )); then
         warn "Long names are cut short on the LCD: the top row is 20 characters, shared with the IP address."
     fi
-    local def_id=${A_UNIT_ID:-$A_HOSTNAME}
-    if [[ ${A_UNIT_ID:-} == "$old_host" ]]; then def_id=$A_HOSTNAME; fi
+    local def_id=${A_UNIT_ID:-${A_HOSTNAME^^}}
+    # A unit ID that followed the old hostname (in either case) follows the new one.
+    if [[ ${A_UNIT_ID:-} == "$old_host" || ${A_UNIT_ID:-} == "${old_host^^}" ]]; then
+        def_id=${A_HOSTNAME^^}
+    fi
     ask A_UNIT_ID "Unit ID (shown on the LCD and reported to the timing software)" "$def_id" v_unitid
 }
 
@@ -780,8 +861,26 @@ iv_unit() {
     section "PikaReader basics"
     say "Current timezone: $CURRENT_TZ (the LCD clock and the read times use it)"
     ask A_TIMEZONE "Timezone" "${A_TIMEZONE:-$CURRENT_TZ}" v_tz
-    ask_choice A_CHIP_FORMAT "How should chip numbers be reported?" "${A_CHIP_FORMAT:-Decimal}" \
-        "Decimal|what most timing software expects" "Hex|the raw tag EPC in hex"
+    say ""
+    say "${C_B}Chip numbers${C_0}"
+    say "Each tag stores its chip number in a field called the EPC. The EPC is written in"
+    say "hex (base 16: digits 0-9 plus A-F), not the everyday decimal (base 10) numbers."
+    say "Tag encoders put chip number 1234 into the EPC in one of two ways:"
+    say ""
+    say "  Encoder converts 1234 to hex first:        EPC = 04D2"
+    say "  Encoder copies the digits 1234 straight:   EPC = 1234"
+    say ""
+    say "PikaReader must undo whatever the encoder did, or the numbers come out wrong:"
+    say ""
+    say "                                      EPC = 04D2     EPC = 1234"
+    say "  Decimal (convert the EPC back)        1234 right     4660 wrong"
+    say "  Hex     (use the EPC digits as-is)     4D2 wrong     1234 right"
+    say ""
+    say "Not sure? Read a tag after setup: if the chip number doesn't match the one"
+    say "printed on it, change this on PikaReader's Settings page."
+    ask_choice A_CHIP_FORMAT "How should PikaReader report chip numbers?" "${A_CHIP_FORMAT:-Decimal}" \
+        "Decimal|convert the EPC from hex (encoder converted the number to hex)" \
+        "Hex|use the EPC as-is (encoder copied the digits straight in)"
     ask A_PORT "PikaReader web UI / API port" "${A_PORT:-8080}" v_port
     ask A_RETENTION "Days of chip reads to keep" "${A_RETENTION:-180}" v_days
 }
@@ -846,15 +945,58 @@ iv_battery() {
     ask_yn A_BAT_LOG "Log battery readings for a calibration run (to $BASE/logs/battery.csv)?" "${A_BAT_LOG:-n}"
 }
 
+# Labels for A_GPS_MODEL (adafruit or lc76g; unset in answers saved by older versions of this script)
+GPS_LABEL_ADAFRUIT="Adafruit / PA1616D"
+GPS_LABEL_LC76G="Quectel LC76G"
+gps_model()          { printf '%s' "${A_GPS_MODEL:-adafruit}"; }
+gps_label()          { if [[ $(gps_model) == lc76g ]]; then printf '%s' "$GPS_LABEL_LC76G"; else printf '%s' "$GPS_LABEL_ADAFRUIT"; fi; }
+gps_default_offset() { if [[ $(gps_model) == lc76g ]]; then echo 0.100; else echo 0.200; fi; }
+gps_offset()         { printf '%s' "${A_GPS_OFFSET:-$(gps_default_offset)}"; }
+
+# The NMEA offset chrony uses now, which may have been edited by hand after measuring it. Prints
+# nothing while the PPS line is commented out: the offset is then only a placeholder.
+gps_current_offset() {
+    [[ -f $CHRONY_DROPIN ]] || return 0
+    awk '/^[[:space:]]*refclock[[:space:]]+PPS/ { pps = 1 }
+        /^[[:space:]]*refclock[[:space:]]+SHM/ { for (i = 1; i < NF; i++) if ($i == "offset") o = $(i + 1) }
+        END { if (pps && o != "") print o }' "$CHRONY_DROPIN"
+}
+
+iv_gps() {
+    local label prev cur
+    prev=$(gps_model)
+    ask_choice label "Which GPS is it?" "$(gps_label)" \
+        "$GPS_LABEL_ADAFRUIT|the Adafruit Ultimate GPS HAT, or another PA1616D-type GPS at 9600 baud" \
+        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT v3.x"
+    if [[ $label == "$GPS_LABEL_LC76G" ]]; then A_GPS_MODEL=lc76g; else A_GPS_MODEL=adafruit; fi
+    if [[ $A_GPS_MODEL != "$prev" ]]; then
+        A_GPS_OFFSET=''
+    else
+        cur=$(gps_current_offset)
+        if [[ -n $cur ]]; then A_GPS_OFFSET=$cur; fi
+    fi
+    say "The NMEA offset is how late the GPS's time messages arrive. $(gps_default_offset) s is a starting value for"
+    note "this GPS: measure it once the unit is running. Setup leaves the instructions in"
+    note "$GPS_DOC"
+    ask A_GPS_OFFSET "NMEA offset in seconds" "$(gps_offset)" v_offset
+}
+
+# The I2C RTC picked in A_RTC (ds3231 or rv3032): its name and I2C address
+rtc_label() { if [[ $A_RTC == rv3032 ]]; then echo RV-3032; else echo DS3231; fi; }
+rtc_addr()  { if [[ $A_RTC == rv3032 ]]; then echo 51; else echo 68; fi; }
+
 iv_time() {
     section "Time sources"
     say "The GPS (the Adafruit Ultimate GPS HAT, or the GPS on the PikaReader4Pi HAT) uses the serial port"
     note "on pins 8/10 and sends its PPS pulse on GPIO 4 (pin 7)."
     ask_yn A_GPS "Is a GPS fitted?" "${A_GPS:-y}"
-    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC, or the RTC on the PikaReader4Pi HAT)")
+    if [[ $A_GPS == y ]]; then iv_gps; fi
+    local rtc_default=ds3231
+    if [[ $A_GPS == y && $(gps_model) == lc76g ]]; then rtc_default=rv3032; fi
+    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC)" "rv3032|RV-3032 RTC (on the PikaReader4Pi HAT v3.1)")
     if (( PI_GEN == 5 )); then opts+=("pi5|the Pi 5's built-in RTC, with its backup battery fitted"); fi
     opts+=("none|no battery-backed clock")
-    ask_choice A_RTC "Real-time clock" "${A_RTC:-ds3231}" "${opts[@]}"
+    ask_choice A_RTC "Real-time clock" "${A_RTC:-$rtc_default}" "${opts[@]}"
     if [[ $A_RTC == none ]]; then
         warn "Without an RTC, chrony won't serve the local clock ('local stratum 8')."
         note "Indoors with no network, the unit waits on the time-sync screen until the trigger button is pressed."
@@ -1173,6 +1315,87 @@ iv_wifi() {
     fi
 }
 
+iv_relay() {
+    section "PikaRelay"
+    say "A PikaRelay web server passes reads, status and commands between this unit and the timing"
+    say "software when there is no direct network path between them (e.g. the unit is on a cell modem)."
+    local cur_on='' cur_url='' cur_key='' saved_secret='' probe need keep again
+    if [[ -f $PR_CONFIG ]]; then
+        { IFS= read -r -d '' cur_on && IFS= read -r -d '' cur_url &&
+          IFS= read -r -d '' cur_key && IFS= read -r -d '' saved_secret; } < <(pr_remote_current) || true
+    fi
+    # Defaults: what PikaReader's config has now (its Settings page can change it), else the previous answers
+    if [[ $cur_on == true ]]; then
+        A_RELAY=y A_RELAY_URL=$cur_url A_RELAY_KEY=$cur_key
+    elif [[ $cur_on == false ]]; then
+        A_RELAY=n A_RELAY_URL=${cur_url:-${A_RELAY_URL:-}} A_RELAY_KEY=${cur_key:-${A_RELAY_KEY:-}}
+    fi
+    ask_yn A_RELAY "Send reads and status to a PikaRelay server?" "${A_RELAY:-n}"
+    if [[ $A_RELAY != y ]]; then
+        A_RELAY_URL='' A_RELAY_KEY='' A_RELAY_SECRET='' A_RELAY_AUTH=''
+        return 0
+    fi
+
+    while :; do
+        ask A_RELAY_URL "PikaRelay URL (add /index.php if its web server doesn't rewrite URLs)" "${A_RELAY_URL:-}" v_relay_url
+        A_RELAY_URL=${A_RELAY_URL%/}
+        info "Checking $A_RELAY_URL"
+        probe=$(relay_probe "$A_RELAY_URL")
+        case $probe in
+            auth) say "The relay is in secure mode: it needs a reader API key and secret."
+                  need=y; break ;;
+            ok)   say "The relay accepts readers without a key (insecure mode)."
+                  ask_yn A_RELAY_AUTH "Use an API key and secret anyway?" "${A_RELAY_AUTH:-n}"
+                  need=$A_RELAY_AUTH; break ;;
+            badurl)
+                  warn "That address answered, but not like a PikaRelay. If its web server doesn't rewrite"
+                  note "URLs, add /index.php, e.g. https://example.com/relay/index.php"
+                  ask_yn again "Enter the URL again?" y
+                  if [[ $again == y ]]; then continue; fi ;;
+            notsetup)
+                  warn "The relay isn't set up yet (or its database is down). Finish its setup page." ;;
+            *)    warn "Couldn't reach the relay (no network yet?). The settings are saved anyway."
+                  note "Once the unit is online, PikaReader's Settings page shows whether it connects." ;;
+        esac
+        ask_yn A_RELAY_AUTH "Does the relay need an API key and secret?" "${A_RELAY_AUTH:-y}"
+        need=$A_RELAY_AUTH
+        break
+    done
+    A_RELAY_AUTH=$need
+
+    if [[ $need != y ]]; then
+        A_RELAY_KEY='' A_RELAY_SECRET=''
+        return 0
+    fi
+    while :; do
+        local prev_key=${A_RELAY_KEY:-}
+        say "Create a key with the 'reader' role on the relay's Admin page."
+        ask A_RELAY_KEY "API key" "${A_RELAY_KEY:-}" v_relay_key
+        # The secret in PikaReader's config only goes with the key saved beside it
+        if [[ $A_RELAY_KEY != "$cur_key" ]]; then saved_secret=''; fi
+        keep=n
+        if [[ $A_RELAY_KEY == "$prev_key" && -n ${A_RELAY_SECRET:-$saved_secret} ]]; then
+            ask_yn keep "Keep the saved secret for this key?" y
+        fi
+        if [[ $keep == y ]]; then
+            A_RELAY_SECRET=${A_RELAY_SECRET:-$saved_secret}
+        else
+            ask_secret A_RELAY_SECRET "API secret (not shown)" v_relay_secret
+        fi
+        if [[ $probe != ok && $probe != auth ]]; then break; fi
+        case $(relay_probe "$A_RELAY_URL" "$A_RELAY_KEY" "$A_RELAY_SECRET") in
+            ok)   info "The relay accepted the key."; break ;;
+            auth) warn "The relay rejected that key or secret." ;;
+            role) warn "That key doesn't have the 'reader' role (it is probably a PikaDownloader key)." ;;
+            *)    warn "Couldn't check the key: the relay stopped answering."; break ;;
+        esac
+        ask_yn again "Enter the key and secret again?" y
+        if [[ $again != y ]]; then break; fi
+        A_RELAY_SECRET=''
+        saved_secret=''
+    done
+}
+
 iv_journal() {
     section "SD card protection"
     if [[ $JOURNAL_ON == y ]]; then
@@ -1222,6 +1445,7 @@ interview() {
     iv_network
     iv_readers
     iv_wifi
+    iv_relay
     iv_journal
     iv_pikareader
 }
@@ -1249,14 +1473,18 @@ synopsis() {
     fi
 
     say "${C_B}Hardware (boot config)${C_0}"
-    bullet "Turn on I2C (LCD 0x27, INA237 0x40, RTC 0x68)"
+    case $A_RTC in
+        ds3231|rv3032) bullet "Turn on I2C (LCD 0x27, INA237 0x40, RTC 0x$(rtc_addr))" ;;
+        *)             bullet "Turn on I2C (LCD 0x27, INA237 0x40)" ;;
+    esac
     if [[ $A_GPS == y ]]; then
         bullet "Serial console off, serial port on, for the GPS; dtoverlay=pps-gpio,gpiopin=4"
         if (( PI_GEN == 4 )); then bullet "dtoverlay=disable-bt (gives the GPS the full UART on a Pi 4)"; fi
-        bullet "gpsd reads /dev/serial0 and /dev/pps0"
+        bullet "GPS: $(gps_label); gpsd reads /dev/serial0 and /dev/pps0"
     fi
     case $A_RTC in
-        ds3231) bullet "dtoverlay=i2c-rtc,ds3231$( (( PI_GEN == 5 )) && echo "; the Pi 5's built-in RTC is turned off (dtparam=rtc=off)"); remove fake-hwclock; set the clock from the RTC at boot" ;;
+        ds3231|rv3032)
+                bullet "dtoverlay=i2c-rtc,$A_RTC$( (( PI_GEN == 5 )) && echo "; the Pi 5's built-in RTC is turned off (dtparam=rtc=off)"); remove fake-hwclock; set the clock from the RTC at boot" ;;
         pi5)    bullet "Use the Pi 5's built-in RTC; remove fake-hwclock; set the clock from the RTC at boot" ;;
         none)   bullet "No RTC" ;;
     esac
@@ -1296,10 +1524,12 @@ synopsis() {
 
     say "${C_B}Time${C_0}"
     if [[ $A_GPS == y ]]; then
-        bullet "Check that the GPS sends data, then add the GPS (NMEA + PPS) to chrony ($CHRONY_DROPIN)"
+        bullet "Check that the GPS sends data, then add the GPS (NMEA + PPS) to chrony ($CHRONY_DROPIN), NMEA offset $(gps_offset) s"
+        bullet "Write the instructions for measuring the NMEA offset to $GPS_DOC"
     fi
     if [[ $A_RTC != none ]]; then
         bullet "Check the RTC, then add 'local stratum 8' to chrony"
+        if [[ $A_RTC == rv3032 ]]; then bullet "Turn on the RTC's battery switchover if it is off (stored in the RTC)"; fi
     fi
 
     say "${C_B}Software${C_0}"
@@ -1315,6 +1545,15 @@ synopsis() {
     fi
     bullet "Launcher $LAUNCHER: Serial GC, $(heap_mb) MB heap"
     bullet "Config files: $PR_CONFIG and $P4_CONFIG"
+    if [[ ${A_RELAY:-n} == y ]]; then
+        if [[ -n ${A_RELAY_KEY:-} ]]; then
+            bullet "PikaRelay: send reads and status to $A_RELAY_URL (key $A_RELAY_KEY, secret ********)"
+        else
+            bullet "PikaRelay: send reads and status to $A_RELAY_URL (insecure mode, no key)"
+        fi
+    else
+        bullet "PikaRelay: off"
+    fi
     bullet "Service $SERVICE (runs as $SVC_USER, starts at boot)"
     if [[ $A_BAT_LOG == y ]]; then bullet "Battery calibration log: $BASE/logs/battery.csv"; fi
 
@@ -1362,7 +1601,9 @@ a_user_dirs() {
     if (( ${#groups[@]} )); then usermod -aG "$(IFS=,; echo "${groups[*]}")" "$SVC_USER"; fi
     # Code, launcher and installer belong to root; only config, db and logs are the service's.
     install -d -o root -g root -m 755 "$BASE" "$BASE/app" "$BASE/lib" "$BASE/bin" "$ETC_DIR"
-    install -d -o "$SVC_USER" -g "$SVC_USER" -m 755 "$BASE/config" "$BASE/db" "$BASE/logs"
+    install -d -o "$SVC_USER" -g "$SVC_USER" -m 755 "$BASE/db" "$BASE/logs"
+    # 750: PikaReader's config can hold the PikaRelay secret, and PikaReader rewrites it as 644
+    install -d -o "$SVC_USER" -g "$SVC_USER" -m 750 "$BASE/config"
     init_backup_dir
 }
 
@@ -1413,10 +1654,10 @@ a_boot_config() {
             lines+=("# Give the GPS the full PL011 UART instead of the mini-UART" "dtoverlay=disable-bt")
         fi
     fi
-    if [[ $A_RTC == ds3231 ]]; then
-        lines+=("# DS3231 battery-backed RTC" "dtoverlay=i2c-rtc,ds3231")
+    if [[ $A_RTC == ds3231 || $A_RTC == rv3032 ]]; then
+        lines+=("# $(rtc_label) battery-backed RTC" "dtoverlay=i2c-rtc,$A_RTC")
         if (( PI_GEN == 5 )); then
-            lines+=("# Turn off the Pi 5's built-in RTC so the DS3231 is rtc0" "dtparam=rtc=off")
+            lines+=("# Turn off the Pi 5's built-in RTC so the $(rtc_label) is rtc0" "dtparam=rtc=off")
         fi
     fi
     if [[ $A_FAN == pwm ]]; then
@@ -1638,18 +1879,55 @@ b_check_hardware() {
     b_check_gps
 }
 
+# The RV-3032 ships with battery switchover off, so it loses the time whenever the power goes off.
+# The setting is stored in the chip: write it only if it isn't right already.
+rtc_enable_bsm() {
+    local level='set to 0x2\.' changed=n
+    if ! LC_ALL=C /usr/sbin/hwclock --rtc=/dev/rtc0 --param-get bsm 2>/dev/null | grep -q "$level"; then
+        info "Turning on the RTC's battery switchover"
+        /usr/sbin/hwclock --rtc=/dev/rtc0 --param-set bsm=2 >/dev/null 2>&1 || true
+        if ! LC_ALL=C /usr/sbin/hwclock --rtc=/dev/rtc0 --param-get bsm 2>/dev/null | grep -q "$level"; then
+            warn "Couldn't turn on the RTC's battery switchover: it will lose the time when the power goes off."
+            note "See 'RTC setup, once per board' in the HAT's README.md."
+            return 0
+        fi
+        changed=y
+    fi
+    # A new RTC can't be read until its time has been set once
+    if [[ $changed == n ]] && /usr/sbin/hwclock --rtc=/dev/rtc0 -r >/dev/null 2>&1; then return 0; fi
+    if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]]; then
+        info "Setting the RTC from the system clock"
+        /usr/sbin/hwclock --rtc=/dev/rtc0 --systohc --utc || warn "Couldn't set the RTC's time."
+    else
+        note "The Pi's clock isn't synced yet, so the RTC isn't set. chrony sets it within about 11 minutes"
+        note "of syncing: leave the unit on until then."
+    fi
+}
+
 b_check_rtc() {
     RTC_OK=n
     if [[ $A_RTC == none ]]; then return 0; fi
-    local name
+    local name found=y
     name=$(cat /sys/class/rtc/rtc0/name 2>/dev/null || true)
     if [[ -z $name ]]; then
         warn "No RTC found (/sys/class/rtc/rtc0 is missing)."
-    elif [[ $A_RTC == ds3231 && $name != *ds1307* && $name != *ds3231* ]]; then
-        warn "The first RTC (rtc0) is '$name', not the DS3231."
-        if ! i2c_present 68; then note "Nothing answers at I2C address 0x68 either. Check the RTC and its coin cell."; fi
+        found=n
+    elif [[ ( $A_RTC == ds3231 && $name != *ds1307* && $name != *ds3231* ) ||
+            ( $A_RTC == rv3032 && $name != *rv3032* ) ]]; then
+        warn "The first RTC (rtc0) is '$name', not the $(rtc_label)."
+        found=n
+    fi
+    if [[ $found == n ]]; then
+        if [[ $A_RTC == ds3231 ]] && ! i2c_present 68 && i2c_present 51; then
+            note "There is an RTC at I2C address 0x51: probably the HAT v3.1's RV-3032. Run setup again and pick rv3032."
+        elif [[ $A_RTC == rv3032 ]] && ! i2c_present 51 && i2c_present 68; then
+            note "There is an RTC at I2C address 0x68: probably a DS3231. Run setup again and pick ds3231."
+        elif [[ $A_RTC != pi5 ]] && ! i2c_present "$(rtc_addr)"; then
+            note "Nothing answers at I2C address 0x$(rtc_addr) either. Check the RTC and its coin cell."
+        fi
     else
         RTC_OK=y
+        if [[ $A_RTC == rv3032 ]]; then rtc_enable_bsm; fi
         info "RTC: $name, reads $(/usr/sbin/hwclock -r 2>/dev/null || echo '(unreadable)')"
     fi
     if [[ $RTC_OK == n ]]; then
@@ -1657,9 +1935,23 @@ b_check_rtc() {
     fi
 }
 
+# Reset an LC76G that sends nothing: its reset line (active low) is on GPIO 7. This is for recovery
+# only. Don't do it at boot: the GPS is already searching for satellites by then.
+gps_reset() {
+    info "Resetting the GPS"
+    if ! pinctrl set 7 op dl; then
+        warn "Couldn't reset the GPS (is the pinctrl command there? It's in the raspi-utils package)."
+        return 0
+    fi
+    sleep 0.2
+    # pn: no pull, because the module has its own pull-up to 1.8 V
+    pinctrl set 7 ip pn || warn "Couldn't release the GPS's reset line (GPIO 7). Unplug the unit for a few seconds."
+}
+
 b_check_gps() {
     if [[ $A_GPS != y ]]; then return 0; fi
-    local nmea c fix
+    local nmea c fix again="look again"
+    if [[ $(gps_model) == lc76g ]]; then again="reset the GPS and look again"; fi
     while :; do
         nmea=0
         if [[ ! -e /dev/serial0 ]]; then
@@ -1676,13 +1968,14 @@ b_check_gps() {
         fi
         warn "Nothing heard from the GPS on /dev/serial0."
         ask_choice c "What now?" retry \
-            "retry|look again" \
+            "retry|$again" \
             "nogps|carry on without the GPS" \
             "quit|stop here and finish later"
         case $c in
             nogps) A_GPS=n; save_state post-reboot; return 0 ;;
             quit)  prepare_resume; say "Run  sudo bash $STASH  to continue."; exit 1 ;;
         esac
+        if [[ $(gps_model) == lc76g ]]; then gps_reset; fi
     done
     local pulses=0
     if [[ -e /dev/pps0 ]]; then pulses=$(timeout 5 ppstest /dev/pps0 2>/dev/null | grep -c assert || true); fi
@@ -1699,12 +1992,68 @@ b_check_gps() {
     esac
 }
 
+b_write_gps_doc() {
+    if [[ $A_GPS != y ]]; then rm -f "$GPS_DOC"; return 0; fi
+    install -d -o root -g root -m 755 "${GPS_DOC%/*}"
+    put_file "$GPS_DOC" 644 root:root <<EOF
+Measuring the GPS's NMEA offset
+===============================
+$OUR_MARK, $(date +%F)
+
+This unit's GPS:      $(gps_label)
+Offset set by setup:  $(gps_offset) s
+chrony settings:      $CHRONY_DROPIN
+
+The GPS's pulse (PPS) marks the exact start of each second. Its NMEA messages say which second it
+is, but they arrive a fraction of a second late. The "offset" on chrony's NMEA line corrects for
+that. If it is wrong by more than about 0.6 s, the clock can end up exactly one second out.
+
+The steps are the same for every GPS. Only the starting value differs:
+  $GPS_LABEL_ADAFRUIT   0.200   (9600 baud)
+  $GPS_LABEL_LC76G        0.100   (115200 baud)
+Measure it once for each type of unit, on the bench, before a race.
+
+1. Connect the unit to the internet, give the GPS a view of the sky, and wait for a 3D fix:
+     cgps
+
+2. Edit the chrony settings:
+     sudo nano $CHRONY_DROPIN
+   On the "refclock SHM 0" line, change the number after "offset" to 0.0
+   Put a # in front of the "refclock PPS" line.
+   Then restart both services:
+     sudo systemctl restart gpsd chrony
+
+3. Wait at least 30 minutes, keeping the fix. Then run:
+     chronyc sourcestats
+   and read the Offset column on the NMEA line.
+
+4. Edit the file again. Put that number after "offset", in seconds and with the same sign:
+   +140ms becomes 0.140 (and +95ms becomes 0.095).
+   Remove the # from the "refclock PPS" line. Restart both services again:
+     sudo systemctl restart gpsd chrony
+
+5. After a few minutes, check the result:
+     chronyc sources
+   The PPS line should start with #*, and the internet servers should agree with it to within
+   tens of milliseconds. If they are about 1000 ms away, the clock is on the wrong second:
+   measure again.
+
+Notes
+* Measure again after changing the GPS, its baud rate, its NMEA messages or its firmware.
+* Don't use "offset 0.9999" from examples on the web. It shifts the clock by a whole second.
+* Don't add "trust" to the PPS line. Without it, internet servers can outvote a wrong second.
+* Running setup again (sudo bash $INSTALLED_SETUP, "reconfigure") offers the offset in the
+  chrony settings as the default, so press Enter there to keep the one you measured.
+EOF
+    info "Wrote $GPS_DOC"
+}
+
 b_chrony() {
     section "Time sync (chrony)"
     local -a lines=()
     if [[ $A_GPS == y ]]; then
         lines+=("# GPS: NMEA time from gpsd for the seconds, PPS for the precise edge"
-                "refclock SHM 0 refid NMEA offset 0.200 precision 1e-3 poll 3 noselect"
+                "refclock SHM 0 refid NMEA offset $(gps_offset) precision 1e-3 poll 3 noselect"
                 "refclock PPS /dev/pps0 refid PPS lock NMEA poll 3")
     fi
     if [[ $RTC_OK == y ]]; then
@@ -1723,6 +2072,7 @@ b_chrony() {
         rm -f "$CHRONY_DROPIN"
         note "No GPS and no RTC: chrony uses network time only."
     fi
+    b_write_gps_doc
     systemctl restart chrony.service
     sleep 3
     chronyc -n sources || true
@@ -1746,7 +2096,7 @@ b_install_app() {
         git clone --depth 1 --branch "$PR4PI_REF" "$PR4PI_REPO" "$APP_DIR"
     fi
     local f
-    for f in PikaReader4Pi.py Config.py Display.py Gpio.py BatteryGauge.py LCD2004.py; do
+    for f in PikaReader4Pi.py Config.py Log.py Display.py Gpio.py BatteryGauge.py LCD2004.py; do
         [[ -f $APP_DIR/$f ]] || die "$APP_DIR/$f is missing. Is $PR4PI_REF a release with setup.sh support?"
     done
     chown -R root:root "$APP_DIR"
@@ -1866,7 +2216,10 @@ UnitID = "$A_UNIT_ID"
 # AUTO uses the system timezone (set by setup.sh). Or set a zone ID such as "America/Chicago".
 Timezone = "AUTO"
 
-# How tag chips are reported: "Decimal" or "Hex".
+# How chip numbers are reported. "Decimal" converts the tag's EPC from hex
+# (EPC 04D2 -> 1234), for encoders that convert the chip number to hex first.
+# "Hex" uses the EPC as-is (EPC 1234 -> 1234), for encoders that copy the
+# chip number's digits straight into the EPC.
 ChipFormat = "$A_CHIP_FORMAT"
 
 # PikaReader4Pi writes the battery level here every 2 seconds.
@@ -1885,10 +2238,14 @@ Retention = $((10#$A_RETENTION))
 # commands (start, rewind, change profile) from it. Can also be set on the
 # Settings page, where changes take effect right away.
 [Remote]
-Enabled = false
-URL = ""
-Key = ""
-Secret = ""
+Enabled = $([[ ${A_RELAY:-n} == y ]] && echo true || echo false)
+# Where PikaRelay is installed, e.g. "https://relay.example.com", or
+# "https://example.com/relay/index.php" if its web server doesn't rewrite URLs.
+URL = $(toml_str "${A_RELAY_URL:-}")
+# A reader API key and its secret from the relay's Admin page (secure mode).
+# Leave both blank for an insecure relay.
+Key = $(toml_str "${A_RELAY_KEY:-}")
+Secret = $(toml_str "${A_RELAY_SECRET:-}")
 
 # One [[Reader.Readers]] section per reader, each with a unique Index.
 # Type is IMPINJ or ZEBRA. Everything except Index, Type and IP is optional.
@@ -1911,7 +2268,8 @@ IP = "$(getv "A_READER_IP_$i")"
 "Power Level" = "$(getv "A_READER_POWER_$i")"
 EOF
         done
-    } | put_file "$PR_CONFIG" 644 "$SVC_USER:$SVC_USER"
+    } | put_file "$PR_CONFIG" 640 "$SVC_USER:$SVC_USER"
+    chmod 750 "$BASE/config"   # it can hold the PikaRelay secret (installs before this was 755)
     info "Wrote $PR_CONFIG"
 }
 
@@ -1922,7 +2280,7 @@ b_write_p4_config() {
     P4_APP_DIR=$APP_DIR P4_CFG=$P4_CONFIG \
     P4_NUMBERING=$A_PIN_NUMBERING P4_START=$A_PIN_START P4_TRIGGER=$A_PIN_TRIGGER P4_LED=$A_PIN_LED P4_BUZZER=$A_PIN_BUZZER \
     P4_START_CMD=$LAUNCHER P4_PORT=$A_PORT P4_STOP_CMD="pkill -u $SVC_USER -f PikaReader.jar" \
-    P4_CONSOLE_LOG=$BASE/logs/PikaReader.console.log \
+    P4_CONSOLE_LOG=$BASE/logs/PikaReader.console.log P4_LOG_FILE=$P4_LOG \
     P4_CAPACITY=$A_BAT_CAPACITY P4_CHEMISTRY=$A_BAT_CHEM P4_CELLS=$A_BAT_CELLS P4_NOMINAL=$A_BAT_NOMINAL \
     P4_BAT_LOG=$log_file P4_STATUS_FILE=$STATUS_FILE P4_GPS_STATUS=$gps_status \
     P4_VOL_BUTTON=$A_VOL_BUTTON P4_VOL_READ=$A_VOL_READ \
@@ -1972,6 +2330,7 @@ doc["Battery"]["status_file"] = e["P4_STATUS_FILE"]
 doc["System"]["gps_status"] = e["P4_GPS_STATUS"] or defaults["System"]["gps_status"]
 doc["Buzzer"]["button_vol"] = int(e["P4_VOL_BUTTON"])
 doc["Buzzer"]["read_vol"] = int(e["P4_VOL_READ"])
+doc["Logging"]["file"] = e["P4_LOG_FILE"]
 
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
@@ -1981,6 +2340,38 @@ PY
     chown "$SVC_USER:$SVC_USER" "$P4_CONFIG"
     chmod 644 "$P4_CONFIG"
     info "Wrote $P4_CONFIG"
+}
+
+# An update keeps the config file, but one from before PikaReader4Pi had a log file needs its path:
+# the app's own default is in the home directory, which the service user can't write.
+b_add_log_setting() {
+    if [[ ! -f $P4_CONFIG ]]; then return 0; fi
+    P4_APP_DIR=$APP_DIR P4_CFG=$P4_CONFIG P4_LOG_FILE=$P4_LOG python3 -I - <<'PY'
+import os, sys
+e = os.environ
+sys.path.insert(0, e["P4_APP_DIR"])
+import tomlkit
+from Config import create_default_config
+
+path = e["P4_CFG"]
+with open(path, encoding="utf-8") as f:
+    doc = tomlkit.parse(f.read())
+if "file" in doc.get("Logging", {}):
+    sys.exit(0)
+logs = create_default_config()["Logging"]
+if "Logging" not in doc:
+    doc.add("Logging", logs)
+else:
+    doc["Logging"].add("file", logs["file"])
+doc["Logging"]["file"] = e["P4_LOG_FILE"]
+
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(doc.as_string())
+os.replace(tmp, path)
+PY
+    chown "$SVC_USER:$SVC_USER" "$P4_CONFIG"
+    chmod 644 "$P4_CONFIG"
 }
 
 b_write_unit() {
@@ -1999,9 +2390,12 @@ User=$SVC_USER
 Group=$SVC_USER
 Environment=PIKAREADER4PI_CONFIG=$P4_CONFIG
 Environment=PYTHONDONTWRITEBYTECODE=1
-# /run/pikareader holds the battery status file PikaReader reads (tmpfs: no SD card writes)
+# /run/pikareader holds the battery status file PikaReader reads, and lgpio's notification
+# FIFOs (.lgd-nfy*): lgpio creates them in \$LG_WD but opens them relative to the cwd, so both
+# must point at a directory the service user can write (tmpfs: no SD card writes)
 RuntimeDirectory=pikareader
-WorkingDirectory=$APP_DIR
+Environment=LG_WD=/run/pikareader
+WorkingDirectory=/run/pikareader
 ExecStart=/usr/bin/python3 -u $APP_DIR/PikaReader4Pi.py
 Restart=on-failure
 RestartSec=5
@@ -2089,13 +2483,20 @@ finish() {
     section "Done"
     say "PikaReader4Pi is installed and starts at boot."
     bullet "Web UI:              http://$A_HOSTNAME.local:$A_PORT/"
-    bullet "PikaReader4Pi log:   journalctl -u $SERVICE -f"
+    bullet "PikaReader4Pi log:   $P4_LOG (.1 to .5 are the previous runs)"
+    bullet "  or follow it with: journalctl -u $SERVICE -f"
     bullet "PikaReader logs:     $BASE/logs/"
     bullet "Configs:             $PR_CONFIG, $P4_CONFIG"
     bullet "Restart / stop:      sudo systemctl restart $SERVICE / sudo systemctl stop $SERVICE"
     bullet "Update or change:    sudo bash $INSTALLED_SETUP"
     bullet "Setup log:           $LOG_FILE"
     if [[ -n $BACKUP_DIR ]]; then bullet "Backups of changed files: $BACKUP_DIR"; fi
+    if [[ ${A_GPS:-n} == y && -f $GPS_DOC ]]; then
+        bullet "GPS offset guide:    $GPS_DOC"
+        say ""
+        say "${C_B}Still to do:${C_0} measure the NMEA offset of the GPS ($(gps_label)), unless you already have."
+        note "The steps are in $GPS_DOC"
+    fi
 }
 
 ########################################################################################
@@ -2115,8 +2516,9 @@ do_update() {
     b_install_app
     b_install_jar
     b_write_launcher
+    b_add_log_setting
     b_write_unit
-    # New PikaReader4Pi settings are added to the config file by the app itself when it starts.
+    # Any other new PikaReader4Pi settings are added to the config file by the app itself when it starts.
     b_start_and_test
     finish
 }
@@ -2160,7 +2562,7 @@ main() {
         case ${STAGE:-} in
             post-reboot)
                 section "Resuming setup after the reboot"
-                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), readers on $A_READER_IF ($A_NET_MODE), GPS: $A_GPS, RTC: $A_RTC"
+                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), readers on $A_READER_IF ($A_NET_MODE), GPS: $( if [[ $A_GPS == y ]]; then gps_label; else echo none; fi ), RTC: $A_RTC"
                 if ! confirm_word "Type yes to continue the setup:"; then say "Stopped. Run  sudo bash $STASH  when you're ready."; exit 0; fi
                 stage_b
                 return 0
