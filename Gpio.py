@@ -31,12 +31,14 @@
 #     (which serves every pin, one event at a time).
 
 import glob
+import logging
 import queue
 import threading
 import time
-import traceback
 
 import lgpio
+
+log = logging.getLogger(__name__)
 
 # Physical header pin -> BCM GPIO number (40-pin header; the ID EEPROM pins 27/28 are left out)
 BOARD_TO_BCM = {
@@ -187,7 +189,7 @@ class Button:
                     press._rising = t
                     _after(t + RELEASE_SECS, self._confirm_release, t)
         except Exception:
-            traceback.print_exc()
+            log.exception(f"{self.name} button: edge handler failed")
 
     def _confirm_press(self, t):
         with self._lock:
@@ -223,7 +225,7 @@ class Button:
             try:
                 handler(press)
             except Exception:
-                traceback.print_exc()
+                log.exception(f"{self.name} button: press handler failed")
 
     def close(self):
         try:

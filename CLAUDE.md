@@ -12,7 +12,7 @@ There is no build system, test suite, linter config, or requirements file.
 
 - Run (only works on the Pi with the hardware attached): `python3 PikaReader4Pi.py`
 - The first run writes the config file (TOML) with defaults: `~/.PikaReader4Pi.cfg`, or the path in the `PIKAREADER4PI_CONFIG` environment variable (`setup.sh` installs use `/opt/pikareader/config/PikaReader4Pi.cfg`). On the Pi the script is started by systemd at boot, which stops it with SIGTERM; the handler turns that into `sys.exit` so the `finally` cleanup runs.
-- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Config.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
+- The dev machine (macOS, `.venv` on Python 3.13) cannot import `lgpio` or `smbus2`, and the venv lacks `tomlkit`. Without fakes, the only local check is a syntax check: `.venv/bin/python -m py_compile PikaReader4Pi.py Config.py Log.py BatteryGauge.py Gpio.py Display.py LCD2004.py tools/battery_curve_from_log.py`
 - `BatteryGauge.py` and `tools/battery_curve_from_log.py` are stdlib-only, so they can be imported and exercised directly on the dev machine (e.g. feed a simulated discharge into `BatteryGauge.update()`).
 - To run it off-device, put fake `smbus2` and `lgpio` modules on `PYTHONPATH`.
   - The useful kind of fake `smbus2` decodes the PCF8574/HD44780 byte stream into a screen and records a timestamp per character.
@@ -25,7 +25,8 @@ There is no build system, test suite, linter config, or requirements file.
 ## Files
 
 - `PikaReader4Pi.py`: the application.
-- `Config.py`: the config file's location (`CONFIG_FILE`), its defaults (`create_default_config()`) and `load_config()`. It imports only `os`, `pathlib` and `tomlkit`, so `setup.sh` can build a config from the defaults without opening the LCD (which `PikaReader4Pi.py` does at import time). It must also be deployed alongside the main script.
+- `Config.py`: the config file's location (`CONFIG_FILE`), its defaults (`create_default_config()`) and `load_config()`. It imports only `logging`, `os`, `pathlib` and `tomlkit`, so `setup.sh` can build a config from the defaults without opening the LCD (which `PikaReader4Pi.py` does at import time). It must also be deployed alongside the main script.
+- `Log.py`: logging to a file and stdout (see "Logging" below). It must also be deployed alongside the main script.
 - `Display.py`: the only code that talks to the LCD (see below). It must be deployed alongside the main script.
 - `Gpio.py`: the buttons, LED and buzzer on native lgpio (see "GPIO" below). It must also be deployed alongside the main script.
 - `BatteryGauge.py`: battery chemistry curves and the % / runtime estimator (see "Battery estimation" below). It must also be deployed alongside the main script.
@@ -53,11 +54,19 @@ There is no build system, test suite, linter config, or requirements file.
   3. The writer sleeps in shrinking steps, then spins for the last 2 ms.
   4. It sends that one character, then any other changed digits.
 
-  The time from each boundary to the end of that write is logged every 10 minutes (p50 / p99 / max).
+  The time from each boundary to the end of that write is logged at debug level every 10 minutes (p50 / p99 / max).
 - **Keep work off the second boundary.**
   - Periodic jobs run at mid-second via `sleep_until(0.5, period)`: the battery poll, the 10 s IP/NTP refresh, and the time-sync checks. Spawning subprocesses or using the shared I2C bus right on the second delays the clock write.
   - `sys.setswitchinterval(0.001)` limits how long the writer waits for the GIL.
   - Busy loops elsewhere must sleep.
+
+## Logging (`Log.py`)
+
+- Use `log = logging.getLogger(...)`, never `print()`. Default level INFO: button presses, status changes and problems. Routine or per-second output is DEBUG. A repeating failure is logged once (or rarely), not on every retry.
+- **All log I/O is on one listener thread** (`QueueHandler` → `QueueListener`), so a slow SD card can't delay the clock write, the trigger or lgpio's callback thread. Don't add handlers that write directly.
+- `Log.init()` runs first and only collects records; `Log.start(CONFIG["Logging"])` writes them once the config is loaded (stdout only if it couldn't be). `atexit` flushes. A bad logging setting or unwritable file is logged and never stops the app.
+- `[Logging]` config: `file` (`~/PikaReader4Pi.log`; `setup.sh` sets `/opt/pikareader/logs/PikaReader4Pi.log`), `level`, `keep` (5). The file is rotated on every start, and at 10 MB. stdout (the journal) gets the same records.
+- `log_status_changes()` compares each websocket STATUS with the last one and logs only differences. A reading/idle change is put down to the start button if `button_request` was set in the last 10 s, else "not from the button".
 
 ## GPIO (`Gpio.py`)
 
@@ -157,7 +166,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
   - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
   - `A_RELAY_SECRET` is kept out of the answers file (like `A_WIFI_PSK`). `config/` is 750 because PikaReader rewrites its config as 644.
-- Re-running on an installed unit offers "update" (code and jar only) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
+- Re-running on an installed unit offers "update" (code and jar only, plus `b_add_log_setting`, which adds the `[Logging]` file path to a config that has none) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
   - `config`, `db` and `logs` belong to the `pikareader` service user.
@@ -178,6 +187,5 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 
 See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
-- Switching to Python `logging`.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
 - Testing HAT v3.0 on hardware once a board exists: the first-board checks in `assets/README.md`, the LC76G's NMEA offset (0.100 is an estimate), and the GPS reset (`gps_reset`).

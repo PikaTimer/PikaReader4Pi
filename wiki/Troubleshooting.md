@@ -1,7 +1,11 @@
 # Troubleshooting
 
 ## Where to look
-* **PikaReader4Pi's log**: `journalctl -u pikareader4pi -f` (add `-b` for this boot only, or `-b -1` for the previous boot). Button presses, trigger timing, battery messages, I2C errors and PikaReader restarts are all logged here.
+* **PikaReader4Pi's log**: `/opt/pikareader/logs/PikaReader4Pi.log` if you used the installer, otherwise `~/PikaReader4Pi.log` (the `file` setting in `[Logging]`). It has the button presses, trigger timing, status changes (reading / idle, readers, antennas, reader profile, network, time sync), battery messages, I2C errors and PikaReader restarts.
+  * Every start begins a new log. The previous 5 are kept as `PikaReader4Pi.log.1` (the newest) to `.5`. If PikaReader4Pi keeps failing at startup, systemd restarts it every 5 seconds, which soon replaces the older logs: copy any you need.
+  * `reading -> idle (not from the button)` means something else stopped the readers, such as the web UI, PikaRelay or the timing software.
+  * For more detail, set `level = "debug"` in `[Logging]` and restart PikaReader4Pi.
+  * `journalctl -u pikareader4pi -f` shows the same messages live. Look there if the LCD shows "Config Error", because the log file's location isn't known until the config is read.
 * **PikaReader's console output**: `/tmp/PikaReader.console.log` (the `console_log` setting). Each automatic restart adds a `==== PikaReader4Pi restarting PikaReader ... ====` banner with the reason, below the output of the run that failed. `/tmp` is cleared at boot, so copy the file before rebooting if you need it.
 * **JVM crash reports**: `/tmp/PikaReader_hs_err_*.log` (if your launcher uses the example `-XX:ErrorFile` setting).
 * **Kernel out-of-memory kills**: `sudo dmesg | grep -i -e oom -e killed`.

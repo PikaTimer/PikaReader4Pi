@@ -67,6 +67,7 @@ LAUNCHER=$BASE/bin/PikaReader.sh
 INSTALLED_SETUP=$BASE/bin/setup.sh
 PR_CONFIG=$BASE/config/PikaReader.toml
 P4_CONFIG=$BASE/config/PikaReader4Pi.cfg
+P4_LOG=$BASE/logs/PikaReader4Pi.log
 STATUS_FILE=/run/pikareader/status
 ETC_DIR=/etc/pikareader
 ANSWERS_FILE=$ETC_DIR/setup-answers.conf      # root-owned: it is sourced by root on a re-run
@@ -2047,7 +2048,7 @@ b_install_app() {
         git clone --depth 1 --branch "$PR4PI_REF" "$PR4PI_REPO" "$APP_DIR"
     fi
     local f
-    for f in PikaReader4Pi.py Config.py Display.py Gpio.py BatteryGauge.py LCD2004.py; do
+    for f in PikaReader4Pi.py Config.py Log.py Display.py Gpio.py BatteryGauge.py LCD2004.py; do
         [[ -f $APP_DIR/$f ]] || die "$APP_DIR/$f is missing. Is $PR4PI_REF a release with setup.sh support?"
     done
     chown -R root:root "$APP_DIR"
@@ -2231,7 +2232,7 @@ b_write_p4_config() {
     P4_APP_DIR=$APP_DIR P4_CFG=$P4_CONFIG \
     P4_NUMBERING=$A_PIN_NUMBERING P4_START=$A_PIN_START P4_TRIGGER=$A_PIN_TRIGGER P4_LED=$A_PIN_LED P4_BUZZER=$A_PIN_BUZZER \
     P4_START_CMD=$LAUNCHER P4_PORT=$A_PORT P4_STOP_CMD="pkill -u $SVC_USER -f PikaReader.jar" \
-    P4_CONSOLE_LOG=$BASE/logs/PikaReader.console.log \
+    P4_CONSOLE_LOG=$BASE/logs/PikaReader.console.log P4_LOG_FILE=$P4_LOG \
     P4_CAPACITY=$A_BAT_CAPACITY P4_CHEMISTRY=$A_BAT_CHEM P4_CELLS=$A_BAT_CELLS P4_NOMINAL=$A_BAT_NOMINAL \
     P4_BAT_LOG=$log_file P4_STATUS_FILE=$STATUS_FILE P4_GPS_STATUS=$gps_status \
     P4_VOL_BUTTON=$A_VOL_BUTTON P4_VOL_READ=$A_VOL_READ \
@@ -2281,6 +2282,7 @@ doc["Battery"]["status_file"] = e["P4_STATUS_FILE"]
 doc["System"]["gps_status"] = e["P4_GPS_STATUS"] or defaults["System"]["gps_status"]
 doc["Buzzer"]["button_vol"] = int(e["P4_VOL_BUTTON"])
 doc["Buzzer"]["read_vol"] = int(e["P4_VOL_READ"])
+doc["Logging"]["file"] = e["P4_LOG_FILE"]
 
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
@@ -2290,6 +2292,38 @@ PY
     chown "$SVC_USER:$SVC_USER" "$P4_CONFIG"
     chmod 644 "$P4_CONFIG"
     info "Wrote $P4_CONFIG"
+}
+
+# An update keeps the config file, but one from before PikaReader4Pi had a log file needs its path:
+# the app's own default is in the home directory, which the service user can't write.
+b_add_log_setting() {
+    if [[ ! -f $P4_CONFIG ]]; then return 0; fi
+    P4_APP_DIR=$APP_DIR P4_CFG=$P4_CONFIG P4_LOG_FILE=$P4_LOG python3 -I - <<'PY'
+import os, sys
+e = os.environ
+sys.path.insert(0, e["P4_APP_DIR"])
+import tomlkit
+from Config import create_default_config
+
+path = e["P4_CFG"]
+with open(path, encoding="utf-8") as f:
+    doc = tomlkit.parse(f.read())
+if "file" in doc.get("Logging", {}):
+    sys.exit(0)
+logs = create_default_config()["Logging"]
+if "Logging" not in doc:
+    doc.add("Logging", logs)
+else:
+    doc["Logging"].add("file", logs["file"])
+doc["Logging"]["file"] = e["P4_LOG_FILE"]
+
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(doc.as_string())
+os.replace(tmp, path)
+PY
+    chown "$SVC_USER:$SVC_USER" "$P4_CONFIG"
+    chmod 644 "$P4_CONFIG"
 }
 
 b_write_unit() {
@@ -2401,7 +2435,8 @@ finish() {
     section "Done"
     say "PikaReader4Pi is installed and starts at boot."
     bullet "Web UI:              http://$A_HOSTNAME.local:$A_PORT/"
-    bullet "PikaReader4Pi log:   journalctl -u $SERVICE -f"
+    bullet "PikaReader4Pi log:   $P4_LOG (.1 to .5 are the previous runs)"
+    bullet "  or follow it with: journalctl -u $SERVICE -f"
     bullet "PikaReader logs:     $BASE/logs/"
     bullet "Configs:             $PR_CONFIG, $P4_CONFIG"
     bullet "Restart / stop:      sudo systemctl restart $SERVICE / sudo systemctl stop $SERVICE"
@@ -2433,8 +2468,9 @@ do_update() {
     b_install_app
     b_install_jar
     b_write_launcher
+    b_add_log_setting
     b_write_unit
-    # New PikaReader4Pi settings are added to the config file by the app itself when it starts.
+    # Any other new PikaReader4Pi settings are added to the config file by the app itself when it starts.
     b_start_and_test
     finish
 }

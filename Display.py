@@ -32,12 +32,12 @@
 #     (so a late wake-up can't overshoot it), busy-waits the rest, and then sends
 #     that one character (~0.4 ms on a 100 kHz I2C bus).
 # The time between each boundary and the end of that write is logged every
-# STATS_SECS seconds (p50 / p99 / max), so the precision can be checked on the Pi.
+# STATS_SECS seconds at debug level (p50 / p99 / max), so the precision can be checked on the Pi.
 
+import logging
 import math
 import threading
 import time
-import traceback
 
 import LCD2004
 
@@ -54,8 +54,7 @@ STATS_SECS = 600      # how often to log the clock timing statistics
 MAX_LATE = 0.5        # if the writer is this late for a second, skip it rather than show it late
 
 
-def _log(msg):
-    print(msg, flush=True)
+log = logging.getLogger(__name__)
 
 
 class Display:
@@ -186,24 +185,24 @@ class Display:
             try:
                 self._cycle()
                 if self._wrote and self._failures:
-                    _log(f"LCD recovered after {self._failures} failed writes")
+                    log.info(f"LCD recovered after {self._failures} failed writes")
                     self._failures = 0
             except OSError as ex:
                 self._io_error(ex)
             except Exception:
-                traceback.print_exc()
+                log.exception("LCD writer error")
                 time.sleep(0.5)
         try:
             self._flush(limit=None)
         except OSError as ex:
-            _log(f"LCD final write failed: {ex}")
+            log.warning(f"LCD final write failed: {ex}")
 
     def _io_error(self, ex):
         self._failures += 1
         self._actual = self._unknown_grid()
         now = time.monotonic()
         if self._failures == 1 or now - self._last_err_log >= 60:
-            _log(f"LCD write failed ({self._failures}x): {ex}")
+            log.warning(f"LCD write failed ({self._failures}x): {ex}")
             self._last_err_log = now
         self._stop.wait(min(5.0, 0.25 * self._failures))
         if self._failures >= 2 and not self._stop.is_set():
@@ -366,9 +365,9 @@ class Display:
             return
         xs = sorted(self._offsets)
         n = len(xs)
-        _log(f"Clock write offset from the second, last {STATS_SECS // 60} min: "
-             f"p50 {xs[n // 2] * 1000:.2f} ms, p99 {xs[min(n - 1, int(n * 0.99))] * 1000:.2f} ms, "
-             f"max {xs[-1] * 1000:.2f} ms ({n} writes, {self._skipped} skipped)")
+        log.debug(f"Clock write offset from the second, last {STATS_SECS // 60} min: "
+                  f"p50 {xs[n // 2] * 1000:.2f} ms, p99 {xs[min(n - 1, int(n * 0.99))] * 1000:.2f} ms, "
+                  f"max {xs[-1] * 1000:.2f} ms ({n} writes, {self._skipped} skipped)")
         self._offsets = []
         self._skipped = 0
         self._stats_start = time.monotonic()
