@@ -77,7 +77,7 @@ i2cdetect -y 1
 You should see:
 * `27`: the LCD
 * `40`: the INA237
-* `68`: the DS3231 RTC (it shows as `UU` once the RTC driver below has claimed it)
+* `68`: the PiRTC's DS3231, or `51`: the custom HAT's RV-3032 (either one shows as `UU` once the RTC driver below has claimed it)
 
 PikaReader4Pi expects the LCD at 0x27 and the INA237 at 0x40.
 
@@ -167,6 +167,23 @@ An accurate time source is critical to the system. GPS sync gives a very accurat
 The recommended PiRTC uses the DS3231 chip, which has a temperature compensated crystal oscillator (a TCXO). An ordinary RTC can drift by about 5 minutes per month. This one keeps the clock within about a second, even if the unit is powered off for a week or two. Follow the setup guide at https://learn.adafruit.com/adding-a-real-time-clock-to-raspberry-pi. In short: add `dtoverlay=i2c-rtc,ds3231` to `/boot/firmware/config.txt`, remove `fake-hwclock`, and reboot. We highly recommend the version designed to sit on top of the GPIO header (https://www.adafruit.com/product/4282) to save yourself some headaches. Don't forget the CR1220 coin cell battery.
 
 Note to Raspberry Pi 5 users: the Pi 5 has a built-in RTC, but the battery is not included. If you want to use the more accurate DS3231 RTC, disable the built-in RTC first.
+
+## Custom HAT RTC (RV-3032)
+The on-board RTC of the custom PikaReader4Pi HAT v3.1 (see [GPIO Wiring](GPIO-Wiring)) is a Micro Crystal RV-3032, not a DS3231. It is also temperature compensated, and should stay within about 2 seconds over 5 days without power. `setup.sh` does the steps below, except the test, if you choose **rv3032** as the real-time clock. They haven't been tried on a real board yet.
+
+1. Fit a CR1225 coin cell, **+ side up**.
+2. Add `dtoverlay=i2c-rtc,rv3032` to `/boot/firmware/config.txt` (instead of the `ds3231` line), remove `fake-hwclock`, and reboot.
+3. **Turn on the battery backup, once per board.** The chip ships with it off, and until it is on, the clock loses its time whenever the power goes off. The setting is stored in the chip. With the Pi's clock correct (check `date`), run:
+   ```
+   sudo apt install util-linux-extra
+   sudo hwclock --param-set bsm=2
+   sudo hwclock --param-get bsm
+   sudo hwclock --systohc --utc
+   ```
+   The third command must report `0x2`. A read error before the time is first set is normal.
+4. Test it: pull the power for 10 minutes, boot with no network and no GPS antenna, and compare `date` with a phone.
+
+Don't add `backup-switchover-mode=3` to the overlay line: on this chip it turns the battery backup off. Don't set the `trickle-` options either, because the coin cell isn't rechargeable.
 
 # Cooling / Fan
 The fan is powered from the 5 V converter (see [Power Wiring](Power-Wiring)). PikaReader4Pi does not control it.

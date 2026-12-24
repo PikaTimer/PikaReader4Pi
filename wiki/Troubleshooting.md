@@ -44,6 +44,12 @@ sudo pinctrl set 7 op dl; sleep 0.2; sudo pinctrl set 7 ip pn
 ## The clock is exactly one second out
 The NMEA `offset` in the chrony settings is too far from the real value, so chrony puts the GPS pulse on the wrong second. See [Measuring the NMEA offset](Prepping-the-Raspberry-PI#measuring-the-nmea-offset).
 
+## The clock is wrong after the power has been off
+With no GPS or network, the time comes from the RTC. A second or two of drift after a few days off is normal. If it is out by much more:
+* Check the RTC with `sudo hwclock -r`, and check that its coin cell is fitted, + side up, and not flat.
+* **Custom HAT v3.1**: its RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
+* Leave the unit on for at least 15 minutes with a GPS fix or a network. chrony copies the time to the RTC about every 11 minutes.
+
 ## The buttons, LED or buzzer don't work
 * **"GPIO Error"** on the LCD: a pin in `[GPIO]` is not a usable GPIO, or `pin_numbering` doesn't match the numbers you used. The reason is on the LCD and in the log.
 * Check the wiring against [GPIO Wiring](GPIO-Wiring). Each button connects its pin to **ground** when pressed.

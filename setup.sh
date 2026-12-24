@@ -967,7 +967,7 @@ iv_gps() {
     prev=$(gps_model)
     ask_choice label "Which GPS is it?" "$(gps_label)" \
         "$GPS_LABEL_ADAFRUIT|the Adafruit Ultimate GPS HAT, or another PA1616D-type GPS at 9600 baud" \
-        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT v3.0"
+        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT v3.x"
     if [[ $label == "$GPS_LABEL_LC76G" ]]; then A_GPS_MODEL=lc76g; else A_GPS_MODEL=adafruit; fi
     if [[ $A_GPS_MODEL != "$prev" ]]; then
         A_GPS_OFFSET=''
@@ -981,16 +981,22 @@ iv_gps() {
     ask A_GPS_OFFSET "NMEA offset in seconds" "$(gps_offset)" v_offset
 }
 
+# The I2C RTC picked in A_RTC (ds3231 or rv3032): its name and I2C address
+rtc_label() { if [[ $A_RTC == rv3032 ]]; then echo RV-3032; else echo DS3231; fi; }
+rtc_addr()  { if [[ $A_RTC == rv3032 ]]; then echo 51; else echo 68; fi; }
+
 iv_time() {
     section "Time sources"
     say "The GPS (the Adafruit Ultimate GPS HAT, or the GPS on the PikaReader4Pi HAT) uses the serial port"
     note "on pins 8/10 and sends its PPS pulse on GPIO 4 (pin 7)."
     ask_yn A_GPS "Is a GPS fitted?" "${A_GPS:-y}"
     if [[ $A_GPS == y ]]; then iv_gps; fi
-    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC, or the RTC on the PikaReader4Pi HAT)")
+    local rtc_default=ds3231
+    if [[ $A_GPS == y && $(gps_model) == lc76g ]]; then rtc_default=rv3032; fi
+    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC)" "rv3032|RV-3032 RTC (on the PikaReader4Pi HAT v3.1)")
     if (( PI_GEN == 5 )); then opts+=("pi5|the Pi 5's built-in RTC, with its backup battery fitted"); fi
     opts+=("none|no battery-backed clock")
-    ask_choice A_RTC "Real-time clock" "${A_RTC:-ds3231}" "${opts[@]}"
+    ask_choice A_RTC "Real-time clock" "${A_RTC:-$rtc_default}" "${opts[@]}"
     if [[ $A_RTC == none ]]; then
         warn "Without an RTC, chrony won't serve the local clock ('local stratum 8')."
         note "Indoors with no network, the unit waits on the time-sync screen until the trigger button is pressed."
@@ -1467,14 +1473,18 @@ synopsis() {
     fi
 
     say "${C_B}Hardware (boot config)${C_0}"
-    bullet "Turn on I2C (LCD 0x27, INA237 0x40, RTC 0x68)"
+    case $A_RTC in
+        ds3231|rv3032) bullet "Turn on I2C (LCD 0x27, INA237 0x40, RTC 0x$(rtc_addr))" ;;
+        *)             bullet "Turn on I2C (LCD 0x27, INA237 0x40)" ;;
+    esac
     if [[ $A_GPS == y ]]; then
         bullet "Serial console off, serial port on, for the GPS; dtoverlay=pps-gpio,gpiopin=4"
         if (( PI_GEN == 4 )); then bullet "dtoverlay=disable-bt (gives the GPS the full UART on a Pi 4)"; fi
         bullet "GPS: $(gps_label); gpsd reads /dev/serial0 and /dev/pps0"
     fi
     case $A_RTC in
-        ds3231) bullet "dtoverlay=i2c-rtc,ds3231$( (( PI_GEN == 5 )) && echo "; the Pi 5's built-in RTC is turned off (dtparam=rtc=off)"); remove fake-hwclock; set the clock from the RTC at boot" ;;
+        ds3231|rv3032)
+                bullet "dtoverlay=i2c-rtc,$A_RTC$( (( PI_GEN == 5 )) && echo "; the Pi 5's built-in RTC is turned off (dtparam=rtc=off)"); remove fake-hwclock; set the clock from the RTC at boot" ;;
         pi5)    bullet "Use the Pi 5's built-in RTC; remove fake-hwclock; set the clock from the RTC at boot" ;;
         none)   bullet "No RTC" ;;
     esac
@@ -1519,6 +1529,7 @@ synopsis() {
     fi
     if [[ $A_RTC != none ]]; then
         bullet "Check the RTC, then add 'local stratum 8' to chrony"
+        if [[ $A_RTC == rv3032 ]]; then bullet "Turn on the RTC's battery switchover if it is off (stored in the RTC)"; fi
     fi
 
     say "${C_B}Software${C_0}"
@@ -1643,10 +1654,10 @@ a_boot_config() {
             lines+=("# Give the GPS the full PL011 UART instead of the mini-UART" "dtoverlay=disable-bt")
         fi
     fi
-    if [[ $A_RTC == ds3231 ]]; then
-        lines+=("# DS3231 battery-backed RTC" "dtoverlay=i2c-rtc,ds3231")
+    if [[ $A_RTC == ds3231 || $A_RTC == rv3032 ]]; then
+        lines+=("# $(rtc_label) battery-backed RTC" "dtoverlay=i2c-rtc,$A_RTC")
         if (( PI_GEN == 5 )); then
-            lines+=("# Turn off the Pi 5's built-in RTC so the DS3231 is rtc0" "dtparam=rtc=off")
+            lines+=("# Turn off the Pi 5's built-in RTC so the $(rtc_label) is rtc0" "dtparam=rtc=off")
         fi
     fi
     if [[ $A_FAN == pwm ]]; then
@@ -1868,18 +1879,55 @@ b_check_hardware() {
     b_check_gps
 }
 
+# The RV-3032 ships with battery switchover off, so it loses the time whenever the power goes off.
+# The setting is stored in the chip: write it only if it isn't right already.
+rtc_enable_bsm() {
+    local level='set to 0x2\.' changed=n
+    if ! LC_ALL=C /usr/sbin/hwclock --rtc=/dev/rtc0 --param-get bsm 2>/dev/null | grep -q "$level"; then
+        info "Turning on the RTC's battery switchover"
+        /usr/sbin/hwclock --rtc=/dev/rtc0 --param-set bsm=2 >/dev/null 2>&1 || true
+        if ! LC_ALL=C /usr/sbin/hwclock --rtc=/dev/rtc0 --param-get bsm 2>/dev/null | grep -q "$level"; then
+            warn "Couldn't turn on the RTC's battery switchover: it will lose the time when the power goes off."
+            note "See 'RTC setup, once per board' in the HAT's README.md."
+            return 0
+        fi
+        changed=y
+    fi
+    # A new RTC can't be read until its time has been set once
+    if [[ $changed == n ]] && /usr/sbin/hwclock --rtc=/dev/rtc0 -r >/dev/null 2>&1; then return 0; fi
+    if [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]]; then
+        info "Setting the RTC from the system clock"
+        /usr/sbin/hwclock --rtc=/dev/rtc0 --systohc --utc || warn "Couldn't set the RTC's time."
+    else
+        note "The Pi's clock isn't synced yet, so the RTC isn't set. chrony sets it within about 11 minutes"
+        note "of syncing: leave the unit on until then."
+    fi
+}
+
 b_check_rtc() {
     RTC_OK=n
     if [[ $A_RTC == none ]]; then return 0; fi
-    local name
+    local name found=y
     name=$(cat /sys/class/rtc/rtc0/name 2>/dev/null || true)
     if [[ -z $name ]]; then
         warn "No RTC found (/sys/class/rtc/rtc0 is missing)."
-    elif [[ $A_RTC == ds3231 && $name != *ds1307* && $name != *ds3231* ]]; then
-        warn "The first RTC (rtc0) is '$name', not the DS3231."
-        if ! i2c_present 68; then note "Nothing answers at I2C address 0x68 either. Check the RTC and its coin cell."; fi
+        found=n
+    elif [[ ( $A_RTC == ds3231 && $name != *ds1307* && $name != *ds3231* ) ||
+            ( $A_RTC == rv3032 && $name != *rv3032* ) ]]; then
+        warn "The first RTC (rtc0) is '$name', not the $(rtc_label)."
+        found=n
+    fi
+    if [[ $found == n ]]; then
+        if [[ $A_RTC == ds3231 ]] && ! i2c_present 68 && i2c_present 51; then
+            note "There is an RTC at I2C address 0x51: probably the HAT v3.1's RV-3032. Run setup again and pick rv3032."
+        elif [[ $A_RTC == rv3032 ]] && ! i2c_present 51 && i2c_present 68; then
+            note "There is an RTC at I2C address 0x68: probably a DS3231. Run setup again and pick ds3231."
+        elif [[ $A_RTC != pi5 ]] && ! i2c_present "$(rtc_addr)"; then
+            note "Nothing answers at I2C address 0x$(rtc_addr) either. Check the RTC and its coin cell."
+        fi
     else
         RTC_OK=y
+        if [[ $A_RTC == rv3032 ]]; then rtc_enable_bsm; fi
         info "RTC: $name, reads $(/usr/sbin/hwclock -r 2>/dev/null || echo '(unreadable)')"
     fi
     if [[ $RTC_OK == n ]]; then

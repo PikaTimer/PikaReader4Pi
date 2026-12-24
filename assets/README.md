@@ -1,4 +1,4 @@
-# PikaReader4Pi HAT — v3.0
+# PikaReader4Pi HAT — v3.1
 
 A 2-layer Raspberry Pi 4B HAT (65 × 56.5 mm, standard outline, four M2.5 holes) with JST-XH connectors, GPS and a real-time clock. It works anywhere in a HAT stack.
 
@@ -6,14 +6,26 @@ A 2-layer Raspberry Pi 4B HAT (65 × 56.5 mm, standard outline, four M2.5 holes)
 
 For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.com/PikaTimer/PikaReader4Pi/wiki/GPIO-Wiring) wiki page.
 
+## Changes from v3.0
+
+Only the clock, the parts next to it and the GPS antenna line changed. Every connector, pinout, mounting hole and other part is the same.
+
+| Area | v3.1 | Why |
+|---|---|---|
+| RTC (U4) | Micro Crystal **RV-3032-C7** (was DS3231SN) | About $11 cheaper, far lower battery drain, and suits stencil and hot-plate assembly. Accuracy when new is slightly better (±1.5 against ±2 ppm), but it may age more in the first year (up to ±3 ppm) |
+| RTC parts | New: R17 (1 kΩ) and C10 (100 nF) on the battery pin, R18 (10 kΩ) on the unused event pin. C5 moved next to U4 | Micro Crystal's recommended circuit |
+| RTC software | I2C address **0x51** (was 0x68), overlay `rv3032` (was `ds3231`), and a **one-time setup** | See **RTC setup, once per board** |
+| Coin cell | Silkscreen now says CR1225 | Largest cell the holder takes |
+| GPS antenna line | Ground copper on both sides of the line from J12 to the GPS module, with three more ground vias | The line was about 80 Ω; it is now about 50 Ω (see **GPS antenna**) |
+
 ## Design notes
 
 | Area | Choice | Why |
 |---|---|---|
 | GPS (U3) | Quectel **LC76GABMD**, external antenna only | No patch antenna on the board, so it doesn't have to be on top of the stack |
 | GPS antenna input | 12 dB resistor pad (R9, R10, R11), ESD part (D3), short-proof antenna supply (R8, L1) | Quectel allows less than 17 dB of total antenna gain; a 28 dB antenna would overload the module |
-| RTC (U4) | DS3231SN (TCXO) | Low drift when powered off with no GPS |
-| Coin cell (BT1) | Feeds the RTC only, and slides out to the **right edge** of the board | Should last about 5 years (see **Clock behaviour without GPS**), and can be changed from the side with another board on top |
+| RTC (U4) | Micro Crystal **RV-3032-C7** (temperature-compensated) | Low drift when powered off with no GPS, and very low battery drain |
+| Coin cell (BT1) | Feeds the RTC only, and slides out to the **right edge** of the board | The GPS would drain it in months. It can be changed from the side with another board on top |
 | 5 V input (J9) | **2.54 mm screw terminal** (Adafruit 2138), wires enter at the bottom edge | No crimping for the supply wires |
 | 5 V protection | Q3 blocks a reversed supply, D4 clamps surges, D2 shows power | Bare wires in a screw terminal are easy to swap |
 | J4, J6 | Set back 6 mm from the right edge | They face the Pi's 16 mm tall USB jacks, and the plugs need the room |
@@ -30,12 +42,11 @@ For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.
 
 | File | Use |
 |---|---|
-| `PikaReader4Pi_HAT_v3.0_gerbers.zip` | **Upload this to oshpark.com.** Gerbers (Protel names) and drill file, ground plane filled, with a paste layer (`.GTP`) |
-| `PikaReader4Pi_HAT_v3.0_kicad_project.zip` | KiCad 7/8 project (`PikaReader4Pi_HAT.kicad_pcb` / `.kicad_sch` / `.kicad_pro`), plus `generator/`. The ground plane is saved **unfilled**: press **B** after opening |
-| `PikaReader4Pi_HAT_v3.0_assembly_package.zip` | For an assembly service: Gerbers, plus BOM, pick-and-place file, drawing, notes and stencil for two builds, `full` and `with-Adafruit-GPS-HAT` |
-| `PikaReader4Pi_HAT_v3.0_full_stencil.zip`, `PikaReader4Pi_HAT_v3.0_with-Adafruit-GPS-HAT_stencil.zip` | Solder paste stencils, one per build: top paste and board outline. Also inside the assembly package |
-| `generator/` (in the KiCad zip) | Python scripts that produce everything. `verify_gerbers.py` checks the finished Gerbers against the schematic |
-| `preview_top.png`, `preview_bottom.png`, `preview_stencils.png` | Renders of the Gerbers and the two stencils |
+| `PikaReader4Pi_HAT_v3.1_gerbers.zip` | **Upload this to oshpark.com.** Gerbers (Protel names) and drill file, ground plane filled, with a paste layer (`.GTP`) |
+| `PikaReader4Pi_HAT_v3.1_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, plus BOM, pick-and-place file, drawing, notes and solder paste stencil for two builds, `full` and `with-Adafruit-GPS-HAT` |
+| `PikaReader4Pi_HAT_v3.1_kicad_project.zip` | KiCad 7/8 project (`PikaReader4Pi_HAT.kicad_pcb` / `.kicad_sch` / `.kicad_pro`), everything above, and `generator/`. The ground plane is saved **unfilled**: press **B** after opening |
+| `generator/` (in the KiCad zip) | Python scripts that produce everything. `verify_gerbers.py` checks the finished Gerbers against the schematic, and `verify_rf.py` checks the GPS antenna line |
+| `preview_top.png`, `preview_bottom.png` | Renders of the Gerbers |
 
 ## Connector pinout (pin 1 = square pad)
 
@@ -57,7 +68,7 @@ For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.
 
 J7 and J8 use the same pin order, so one harness fits either: the reader's **TX goes to pin 1** and its **RX to pin 2**.
 
-On-board: GPS on pins 8/10 (UART0), PPS on pin 7 (GPIO4), GPS reset on pin 26 (GPIO7, active low). RTC at I2C address 0x68. 3.3 V comes from pin 17.
+On-board: GPS on pins 8/10 (UART0), PPS on pin 7 (GPIO4), GPS reset on pin 26 (GPIO7, active low). RTC at I2C address 0x51. 3.3 V comes from pin 17.
 
 ## Stacking
 
@@ -78,6 +89,20 @@ Made for a **28 dB, 3–5 V active antenna with an SMA plug**, through a u.FL-to
 - The pad brings 28 dB down to about 16 dB. The effect on sensitivity is small, about 0.1–0.4 dB of noise figure, because the antenna's own amplifier comes first.
 - The antenna gets 3.3 V through R8 (22 Ω), about 3.1 V at 10 mA. A shorted cable draws about 150 mA, which R8 is rated for, so it must be a 0.5 W part.
 - Keep the antenna away from the RFID reader antennas. Quectel recommends an antenna with a SAW filter ahead of its amplifier.
+- Use a 50 Ω u.FL-to-SMA adapter and any 50 Ω extension cable. Don't use 75 Ω TV-type cable.
+
+**Antenna line check (22 December 2026).** Quectel asks for 50 Ω, as short as possible. These figures are calculated from the finished Gerbers, not measured on a board:
+
+| | Without the ground copper | v3.1 |
+|---|---|---|
+| Impedance along the line | 75 to 83 Ω | 47 to 53 Ω |
+| VSWR seen by a 28 dB antenna | 1.7 | 1.2 |
+| VSWR with the resistor pad bypassed (low-gain antenna) | 2.2 | 1.2 |
+| Extra loss on top of the 12 dB pad | 0.3 to 0.4 dB | under 0.1 dB |
+
+- **Length:** 15 mm from J12 to the module, including six small parts. At 50 Ω that loses about 0.1 dB, so it isn't too long.
+- **Added capacitance:** D3 adds 0.06 pF (Quectel allows 0.6 pF). L1 is about 1.4 kΩ at the GPS frequency, so it barely loads the line.
+- **If anything here moves,** keep the 0.20 mm gap to the ground copper and run `generator/verify_rf.py`. The 50 Ω figure is for OSH Park's 2-layer board (1.52 mm core); a thinner board would need new widths.
 
 ## Reader harness notes (J7 / J8)
 
@@ -138,7 +163,7 @@ The board also puts 1 kΩ in series with both reader RX lines (R12, R13), so a r
 | Buzzer | J11 | — |
 | UART reader 1 | J8, R12; R4 if EN is used | `dtoverlay=uart4` |
 | UART reader 2 | J7, R13; R5 if EN is used | `dtoverlay=uart5` |
-| Real-time clock | U4, C5, BT1 + CR1220 | `dtoverlay=i2c-rtc,ds3231` |
+| Real-time clock | U4, C5, C10, R17, R18, BT1 + CR1225 | `dtoverlay=i2c-rtc,rv3032`, plus the one-time setup below |
 | GPS | U3, C2, C3, C6–C9, L1, R3, R8–R11, D1, D3, J12 | `disable-bt`, `pps-gpio`, serial console off |
 
 R12–R15 are in series with their signals: a feature doesn't work without its resistor. **Q3 is needed in every build.** Without it no 5 V reaches the board.
@@ -149,15 +174,18 @@ The full parts list, with part numbers, is in the assembly package BOM.
 
 ## Parts cost
 
-The full build is about **$31.35 per board**, or **$627** for 20.
+| | Per board | 20 boards |
+|---|---|---|
+| v3.0 | $31.35 | $627 |
+| **v3.1 full build** | **$20.49** | **$410** |
 
-Prices are for a 20-board build, checked 2 and 21 December 2026; small resistors and capacitors are estimates. This excludes the PCB, coin cell, standoffs, antenna and u.FL adapter.
+Prices are for a 20-board build, checked 2 to 22 December 2026; small resistors and capacitors are estimates. This excludes the PCB, stencil, coin cell, standoffs, antenna and u.FL adapter.
 
-Stock to watch: Digi-Key showed 306 LC76GABMD. If the SI4497DY is short, the SI4459ADY has the same pinout.
+Stock to watch: Digi-Key showed 306 LC76GABMD. If the SI4497DY is short, the SI4459ADY has the same pinout. For the RTC, **don't substitute the RV-3028-C7**: same size, but not temperature-compensated.
 
 ## Raspberry Pi OS config
 
-**`setup.sh` does all of this except the reader UARTs (uart4 / uart5) and the optional button pull-ups.** Choose **Quectel LC76G** when it asks which GPS is fitted, or **Adafruit / PA1616D** with an Adafruit GPS HAT on top. The rest of this section, and the next two, are for setting a unit up by hand or checking it. See also [Prepping the Raspberry Pi](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI).
+**`setup.sh` does all of this except the reader UARTs (uart4 / uart5) and the optional button pull-ups.** Choose **Quectel LC76G** when it asks which GPS is fitted, or **Adafruit / PA1616D** with an Adafruit GPS HAT on top, and choose **rv3032** as the real-time clock. The rest of this section, and the next three, are for setting a unit up by hand or checking it. See also [Prepping the Raspberry Pi](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI).
 
 `/boot/firmware/config.txt`:
 ```
@@ -167,8 +195,8 @@ enable_uart=1
 dtoverlay=disable-bt
 # GPS PPS -> /dev/pps0
 dtoverlay=pps-gpio,gpiopin=4
-# DS3231 -> /dev/rtc0
-dtoverlay=i2c-rtc,ds3231
+# RV-3032 -> /dev/rtc0
+dtoverlay=i2c-rtc,rv3032
 # GPIO8/9 -> ttyAMA4 (J8)
 dtoverlay=uart4
 # GPIO12/13 -> ttyAMA5 (J7)
@@ -182,6 +210,26 @@ gpio=20,21=ip,pu
 - The GPS sends NMEA at **115200 baud** on `/dev/serial0` (`/dev/ttyAMA0`). gpsd detects this by itself. Change any code that opens the port at 9600.
 - To reset the GPS (recovery only, not needed at boot), pull GPIO7 low for at least 100 ms, then release it: `pinctrl set 7 op dl; sleep 0.2; pinctrl set 7 ip pn`. The module has its own pull-up to 1.8 V. The pin accepts up to 3.6 V, so the Pi's weak pull-up at power-on is safe.
 - `disable-bt` turns off Bluetooth.
+
+## RTC setup, once per board
+
+**The RV-3032 ships with battery switchover turned off.** Until it is turned on, the clock loses its time at the first power-off. The setting is stored in the chip.
+
+`setup.sh` turns it on if you choose **rv3032**. It also sets the RTC's time if the Pi's clock is synced by then; if not, chrony sets it within about 11 minutes of syncing. To do it by hand, with the coin cell in and the Pi's clock correct:
+```
+# Battery switchover on (level mode)
+sudo hwclock --param-set bsm=2
+# Must report 0x2
+sudo hwclock --param-get bsm
+# Set the time
+sudo hwclock --systohc --utc
+```
+**Test every board:** pull the power for 10 minutes, boot with no network and no antenna, and compare `date` with a phone.
+
+- `hwclock` needs `util-linux-extra` 2.38 or later (Raspberry Pi OS Bookworm or newer). A read error before the time is first set is normal.
+- **Don't use `backup-switchover-mode=3` in config.txt.** The Pi overlay README calls mode 3 level switching, but in the RV-3032 manual 3 means disabled.
+- **Never set the trickle-charge options.** The CR1225 isn't rechargeable.
+- None of this has been tried on a board yet.
 
 ## PPS and time sync
 
@@ -232,14 +280,23 @@ Before chrony 4.1 the limit is 0.2 s, so 0.8 to 1.2 s gives the wrong second.
 
 - **Never use `offset 0.9999`.** It is a placeholder in the gpsd guide that many examples copy. It shifts the time by a whole second.
 - **Don't add `trust` to the PPS line.** Without it, internet servers can outvote a PPS that is on the wrong second.
-- **Units that only ever have GPS and the RTC:** nothing in the field will outvote a wrong second, so measure the offset on the bench, with internet, before the unit ships. The RTC can't be relied on to catch it: after 5 days off, a unit can start up to about 1.4 s out, so a correction near 1 s can be normal.
+- **Units that only ever have GPS and the RTC:** nothing in the field will outvote a wrong second, so measure the offset on the bench, with internet, before the unit ships. The RTC can't be relied on to catch it, because it can be more than a second out itself after 5 days off.
 - **Each time out,** let the unit run with a fix for at least 15 minutes at some point. `rtcsync` copies the time to the RTC every 11 minutes, so pulling the power loses nothing after that.
 - **Before a race**, have the software run `chronyc waitsync 30 0.01`. It waits up to 5 minutes for the clock to be within 10 ms, so the clock doesn't step after the start. If it times out (indoors, no internet), the unit is on RTC time.
 - **Cold start:** a GPS can report UTC a few seconds wrong until it has the current leap-second count, which satellites send every 12.5 minutes. This GPS always starts cold, so compare it with internet time in the first minutes after power-on, on the first board.
 
 ## Clock behaviour without GPS
 
-The DS3231SN is specified at ±2 ppm from 0 to 40 °C, so a week powered off costs **at most about 1.2 seconds**, usually less. At start-up the Pi takes its time from the RTC, then corrects it when the GPS gets a fix.
+At start-up the Pi takes its time from the RTC, then corrects it when the GPS gets a fix. The GPS always starts cold, so expect about half a minute to a first fix in open sky.
+
+| Time off | Drift at ±1.5 ppm (0 to 50 °C) | With first-year ageing at its limit (±3 ppm more) |
+|---|---|---|
+| 5 days | up to 0.65 s | up to 1.9 s |
+| 7 days | up to 0.9 s | up to 2.7 s |
+
+These figures are for the RTC alone. Without the `hwclock` step below, add up to 0.5 s.
+
+The Linux driver can store a trim value in the chip, so a unit that drifts steadily could be corrected against GPS.
 
 **How these units are used:** off for about 5 days at a time, and switched off by pulling the power. There is no clean shutdown. That means:
 - **Remove `fake-hwclock`** (`sudo apt remove fake-hwclock`). It saves the time hourly and at shutdown, and can put that old time back at boot, over the RTC's. Raspberry Pi OS Trixie images no longer include it; Bookworm and upgraded systems may.
@@ -248,31 +305,15 @@ The DS3231SN is specified at ±2 ppm from 0 to 40 °C, so a week powered off cos
   ACTION=="add", SUBSYSTEM=="rtc", KERNEL=="rtc0", RUN+="/usr/sbin/hwclock --rtc=/dev/%k --hctosys"
   ```
   If `hwclock` is missing, install `util-linux-extra`.
-- **Expected error before a GPS fix, after 5 days off:** up to 0.86 s of drift, plus up to 0.5 s without the `hwclock` step.
 - **Don't reset the GPS at boot.** It starts by itself when power is applied and searches for satellites while the Pi boots, so a reset would throw that head start away. Keep GPIO7 for recovery: if the GPS sends no messages at all (no fix is normal indoors), reset it, or unplug the unit for a few seconds. The likely cause would be a very quick unplug and replug: Quectel wants the supply below 0.1 V for at least 1 s before a restart.
-- **Test it:** with no network and no antenna, pull the power for 10 minutes, boot, and compare `date` with a phone.
 - **Files:** losing the last 5 to 10 seconds of data is acceptable, because the user has finished collecting by the time power is pulled. Full journaling meets that: with `data=journal`, everything is written about every 5 s. Check it with `grep data= /proc/fs/ext4/*/options`. If it says `data=ordered` (the default), up to about 35 s can be lost. Either turn on `data=journal` (`setup.sh` offers this, with `commit=1`), or put `vm.dirty_expire_centisecs=500` in `/etc/sysctl.d/90-writeback.conf`, which brings it to about 10 s.
 - **No power hold-up** (decided 22 December 2026, to keep the unit simple).
 
-The GPS always starts cold after power-off, because it doesn't use the coin cell. Expect about half a minute to a first fix in open sky.
+### Coin cell
 
-**Coin cell life, unpowered** (CR1220, 35–40 mAh; the cell isn't used while the board has power):
+**Fit a CR1225** (48 mAh; a CR1220 also fits). The RTC draws 0.17 µA typical and 0.27 µA at most, so the cell's own ageing sets the limit: about 10 years. A yearly change is no longer needed; every 5 years is plenty. The cell isn't used while the board has power.
 
-| What the cell feeds | Current | Life |
-|---|---|---|
-| **CR1220, DS3231 only** (this board) | 0.84 µA typical, 3.0 µA maximum | **about 5 years typical, 1.3 years worst case** |
-| **CR1225, DS3231 only** (48 mAh, same holder) | same | **about 6.5 years typical, 1.8 years worst case** |
-| Adafruit boards with the MTK3339 GPS | 7 µA | about 240 days (Adafruit's figure) |
-| Not used: DS3231 + LC76G | about 14 µA | 3.5 to 4 months at best |
-
-**Recommended: fit a CR1225 and change it once a year.** The CR1225 is the largest cell the Keystone 3000 holder takes: same 12.5 mm diameter, 2.5 mm thick. No board change is needed.
-
-**CR2032 for both the RTC and the GPS (decided against, 22 December 2026, because units are off about 5 days at a time and the power is pulled):**
-- **Life (225 mAh):** 19 to 22 months if the GPS gets `$PAIR650,0*25` before every power-off. If power is simply pulled, the GPS draws about 30 µA and the cell lasts 9 to 10 months, so a yearly change isn't safe.
-- **Benefit:** small. After more than about 3 days off, the stored orbit data is out of date and a warm start takes 25 s against 28 s cold.
-- **Fit, top side:** no. With a Keystone 3034 (23.1 mm across the tabs, 4.1 mm tall), there is no position where the cell can slide out without moving the connectors.
-- **Fit, bottom side:** yes, with 5 or 6 nets re-routed. The HAT has to come off the Pi to change the cell, and about 6.9 mm is left between the holder and the Pi's board for its chips and any heatsink.
-- **Also needed:** two diodes, so V_BCKP runs from 3.3 V while powered. It draws about 130 µA then, which would empty the cell. With the cell fitted, a power cycle no longer resets a hung GPS; use GPIO7.
+The GPS isn't on the cell, on purpose. It would cut the life to months, and after about 3 days off it saves only about 3 seconds per start. A CR2032 for both was looked at and dropped: the gain is small, and it needs a bigger holder and extra parts.
 
 ## Power notes
 
@@ -283,16 +324,33 @@ The GPS always starts cold after power-off, because it doesn't use the coin cell
 - D4 protects against short surges, not a wrong supply. A 12 V supply on J9 will damage the board and the Pi.
 - **Pi GPIO is 3.3 V only.** J2 is level-shifted for 5 V devices; J3 is on the 3.3 V bus. Reader signal lines must be 3.3 V.
 - GPIO8/9 (J8) and GPIO7 (GPS reset) are SPI0 pins, so keep SPI0 disabled.
-- J11: use an active **piezo** buzzer drawing 10 mA or less at 3.3 V. J5: leave the fan's tach wire unconnected.
+- J11: use an active **piezo** buzzer drawing 10 mA or less at 3.3 V. It runs straight from GPIO19; a 5 V driver was considered and dropped. For more volume, try PUI Audio AI-4228-TF-LW140-3-R (about $3.70, 41.8 mm panel mount, 3–20 V, 105 dB at 10 cm on 12 V). Estimated about 94 dB on 3.3 V, against about 75 dB for small ones; not yet tested. Mount it with the sound hole facing out of the case.
+- J5: leave the fan's tach wire unconnected.
 
 ## Assembly
 
-**Stencil** (added 22 December 2026): use the one for your build. The no-GPS stencil leaves the pads of the 16 GPS parts closed. The `.GTP` in the Gerber zip is for the full build only. Top side only, openings 1:1 with the pads, 0.12 mm (5 mil) steel suggested. Quectel allows the GPS module one reflow, with a 235–246 °C peak. Its separate stencil guide wasn't available to check against.
+Made for **stencil and hot plate**. All SMT parts are on top and the bottom is flat, so the bare board sits flat on the plate as long as no through-hole part is fitted first.
 
-1. **SMT first:** U3 with hot air or a hot plate and paste. Its dot (pin 1) is at the **upper right**. The 18 edge pads can be reached with an iron, but the FIX LED pin is underneath, so an iron alone leaves the FIX LED dead.
-2. Then U4, Q3 (dot at the **lower right**), Q1/Q2, D4, C1, the 0805 and 0603 parts, J12 and BT1. Solder only BT1's two tabs. The round pad under the cell is its negative contact: keep solder and flux off it.
-3. Then the JST connectors and J9 (wire entry towards the edge), with J1 on the **bottom**. Don't trim J1's pins.
-4. Insert the CR1225 (or CR1220) from the right, **+ facing up**.
+**Stencil:** use the one for your build, from its folder in the assembly package. The no-GPS stencil leaves the pads of the 16 GPS parts closed. The `.GTP` in the Gerber zip is for the full build only. Openings are 1:1 with the pads; 0.12 mm (5 mil) steel suggested. Quectel's separate stencil guide for the GPS module wasn't available to check against.
+
+1. **Print paste and place all the SMT parts.** Watch these:
+
+| Part | Pin 1 |
+|---|---|
+| U3 (GPS) | dot at the **upper right** |
+| U4 (RTC, 3.2 × 1.5 mm) | dot at the **lower right** |
+| Q3 | dot at the **lower right** |
+| D1, D2, D4 | silkscreen bar = cathode |
+| C1 | silkscreen + |
+
+2. **Reflow once.** Quectel allows the GPS module only one reflow, so finish all the SMT in one pass. Limits for lead-free paste, measured on the board and not on the plate: 150–200 °C for 70–120 s, above 217 °C for 40–70 s, peak 235–246 °C, never above 246 °C. (The peak is from Quectel's LC76G guide, the times from its guides for similar modules.) Try the plate on a spare board with a thermocouple first.
+3. **Inspect U3 and U4.** U4's pads are mostly under the part, so check it with a magnifier for bridges. Hot-air rework on U4: 270 °C or less.
+4. **Then solder the through-hole parts by hand:** JST connectors, J9 (wire entry towards the edge), and J1 on the **bottom**. Don't trim J1's pins.
+5. **Don't clean the board ultrasonically.** It can break the crystal inside U4.
+6. Keep solder and flux off the round pad under BT1: it is the cell's negative contact. Insert the CR1225 from the right, **+ facing up**.
+7. Do the **RTC setup**.
+
+**The GPS module is moisture-sensitive (MSL 3).** Solder it within 168 hours of opening its bag, or within 24 hours if the room is humid (over 60 %) or you don't know how it was stored. Past that, take it out of the tape, bake it for 8 hours at 120 °C, and solder it within 24 hours of baking.
 
 ## First-board checks
 
@@ -300,16 +358,18 @@ The GPS always starts cold after power-off, because it doesn't use the coin cell
 2. Before connecting a Pi, feed 5 V from a current-limited supply: the PWR LED lights. Then swap the leads: nothing should light and no current should flow.
 3. Fit it on a Pi 4B and plug in J4 and J6. They should clear the USB jacks by about 3.5 mm.
 4. Check the terminal block's height and pin position against the board before ordering a batch.
-5. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
-6. Remove power for a week and check the clock.
+5. Run `i2cdetect -y 1`: the RTC shows at 51 (or UU once the driver has it).
+6. Do the RTC setup and the 10-minute power-off test. Then leave it off for 5 days and check the drift.
+7. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
 
 ## Ordering at OSH Park
 
-Upload `PikaReader4Pi_HAT_v3.0_gerbers.zip`. The board is about 5.69 sq in: a prototype set of 3 is about $28, and 20 boards on the medium run about $114.
+Upload `PikaReader4Pi_HAT_v3.1_gerbers.zip`. The board is about 5.69 sq in: a prototype set of 3 is about $28, and 20 boards on the medium run about $114.
 
 ## Design rules used
 
 - Signals 0.30 mm; 3.3 V and VBAT 0.4 mm. Clearance at least 0.20 mm (OSH Park minimum 0.152 mm). Vias 0.8/0.4 mm, tented.
 - Bottom layer is a solid ground plane with 0.30 mm clearance.
-- Antenna line about 0.95 mm wide and 15 mm long including its parts; other nets keep 0.8 mm or more away on both layers.
+- Antenna line: 50 Ω coplanar, 0.95 mm wide (0.8 mm at the module) with ground 0.20 to 0.23 mm away on both sides, 15 mm long including its parts. Other nets keep 0.8 mm or more away on both layers.
+- Quectel suggests 3 mm between the GPS module and other parts. The closest here are C2, C3 and C9, about 2.1 mm away, because they filter its supply.
 - Finished drills: 0.4, 1.0, 1.1 (J9), 1.3 (J10) and 2.75 mm (mounting holes, unplated).
