@@ -1544,6 +1544,7 @@ synopsis() {
         bullet "PikaReader4Pi: $PR4PI_REPO ($PR4PI_REF)"
     fi
     bullet "Launcher $LAUNCHER: Serial GC, $(heap_mb) MB heap"
+    bullet "Memory cap for the service: 80% of the Pi's RAM (adds cgroup_enable=memory to cmdline.txt)"
     bullet "Config files: $PR_CONFIG and $P4_CONFIG"
     if [[ ${A_RELAY:-n} == y ]]; then
         if [[ -n ${A_RELAY_KEY:-} ]]; then
@@ -1706,6 +1707,21 @@ a_journaling() {
     fi
 }
 
+# The Pi's firmware boots the kernel with cgroup_disable=memory, and systemd then ignores the
+# service's MemoryMax. Takes effect at the next reboot.
+a_memory_cgroup() {
+    if [[ ! -f $CMDLINE_TXT ]]; then
+        warn "No $CMDLINE_TXT, so the kernel's memory limits were not turned on (MemoryMax may have no effect)."
+        return 0
+    fi
+    if grep -qw 'cgroup_enable=memory' "$CMDLINE_TXT"; then return 0; fi
+    info "Turning on the kernel's memory limits (for the service's memory cap)"
+    backup_file "$CMDLINE_TXT"
+    local line
+    line=$(tr -d '\n' <"$CMDLINE_TXT")
+    printf '%s cgroup_enable=memory\n' "$line" >"$CMDLINE_TXT"
+}
+
 a_gpsd() {
     if [[ $A_GPS != y ]]; then return 0; fi
     info "Pointing gpsd at the GPS"
@@ -1847,6 +1863,7 @@ stage_a() {
     a_hostname_tz
     a_boot_config
     a_journaling
+    a_memory_cgroup
     a_gpsd
     a_rtc
     a_network
@@ -2167,7 +2184,8 @@ b_install_jar() {
     info "PikaReader installed: $BASE/lib/$name"
 }
 
-java_major() { java -version 2>&1 | awk -F'"' '/version/ && !done {split($2, v, "."); print v[1]; done = 1}' || true; }
+# The leading digits only: an early-access build reports itself as "25-ea".
+java_major() { java -version 2>&1 | awk -F'"' '/version/ && !done {split($2, v, /[^0-9]/); print v[1]; done = 1}' || true; }
 
 b_write_launcher() {
     local heap young compact=''
@@ -2400,6 +2418,11 @@ ExecStart=/usr/bin/python3 -u $APP_DIR/PikaReader4Pi.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+# A backstop for PikaReader and the front panel together, so a runaway can't take down the whole
+# Pi. It needs cgroup_enable=memory in cmdline.txt. If the kernel kills java, the service carries
+# on and PikaReader4Pi restarts PikaReader (the default OOMPolicy would stop the service).
+MemoryMax=80%
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
@@ -2513,6 +2536,12 @@ do_update() {
     if systemctl is-active --quiet "$SERVICE.service"; then systemctl stop "$SERVICE.service"; fi
     init_backup_dir
     backup_file "$PR_CONFIG" "$P4_CONFIG"
+    local before
+    before=$(boot_files_sum)
+    a_memory_cgroup
+    if [[ $(boot_files_sum) != "$before" ]]; then
+        note "The service's memory cap starts to work at the next reboot. There is no need to reboot now."
+    fi
     b_install_app
     b_install_jar
     b_write_launcher

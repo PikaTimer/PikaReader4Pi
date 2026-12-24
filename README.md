@@ -40,9 +40,21 @@ PikaReader4Pi restarts PikaReader if it exits or stops answering HTTP for `healt
 For example:
 ```sh
 #!/bin/sh
-cd /opt/pikareader
-exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar lib/PikaReader.jar "$@"
+export MALLOC_ARENA_MAX=2
+cd /opt/pikareader || exit 1
+exec java -XX:+UseSerialGC \
+     -Xms256m -Xmx256m -Xmn64m -XX:+AlwaysPreTouch -XX:+UseCompactObjectHeaders \
+     -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m \
+     -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/opt/pikareader/logs/hs_err_%p.log \
+     -Xlog:gc*:file=/opt/pikareader/logs/gc.log:time,uptime:filecount=3,filesize=5m \
+     -jar lib/PikaReader.jar "$@"
 ```
+These are the settings `setup.sh` uses, from [PikaReader's README](https://github.com/PikaTimer/PikaReader#recommended-jvm-settings), for a Pi with 2 GB of RAM or more:
+* **Java 21:** leave out `-XX:+UseCompactObjectHeaders`. It needs Java 25 or newer (the version on Trixie), and Java 21 won't start with it.
+* **1 GB Pi:** use `-Xms192m -Xmx192m -Xmn48m`.
+* **Several timing clients rewinding a large day of reads at the same time:** use `-Xms384m -Xmx384m -Xmn96m`.
+* `/opt/pikareader/logs` must exist and be writable by the user PikaReader runs as. Java won't start if it can't open the GC log.
+
 After a restart, PikaReader's console output is appended to `console_log` below a banner, so the crash's output is kept.
 
 The design files for an optional custom HAT (connectors, GPS and RTC on one board) are in [`assets`](assets/README.md).
