@@ -114,12 +114,16 @@ ExecStart=/usr/bin/python3 -u /home/pi/PikaReader4Pi/PikaReader4Pi.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+MemoryMax=80%
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
 ```
 
 The service user must be able to write to `WorkingDirectory`, because lgpio creates its notification pipes (`.lgd-nfy*`) there. Otherwise it fails at startup with `xCreatePipe: Can't set permissions`. If the code lives somewhere read-only, add `RuntimeDirectory=pikareader4pi`, `Environment=LG_WD=/run/pikareader4pi` and `WorkingDirectory=/run/pikareader4pi`.
+
+`MemoryMax` caps the memory of PikaReader and PikaReader4Pi together at 80% of the Pi's RAM, so a runaway can't take down the whole Pi. With `OOMPolicy=continue`, PikaReader4Pi keeps running if the kernel kills java, and restarts PikaReader. Raspberry Pi OS ignores the cap until you turn on the kernel's memory limits: add ` cgroup_enable=memory` to the end of the single line in `/boot/firmware/cmdline.txt` (it must stay on one line) and reboot. `memory` is then listed in `/sys/fs/cgroup/cgroup.controllers`.
 
 Then enable and start it:
 ```

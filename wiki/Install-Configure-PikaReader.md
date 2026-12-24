@@ -12,8 +12,8 @@ The automated installer (see [Prepping the Raspberry Pi](Prepping-the-Raspberry-
 ## 1. Download and install PikaReader
 
 > **TODO:** where to download PikaReader 1.0+ (release jar / package), and the steps to install it into `/opt/pikareader`.
->
-> **TODO:** the Java version it needs (installed in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)).
+
+PikaReader needs **Java 21 or newer**. Use Java 25 on Trixie (installed in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)).
 
 PikaReader4Pi assumes PikaReader is installed in `/opt/pikareader` and starts it with the launcher script `/opt/pikareader/bin/PikaReader.sh`. If you install it elsewhere, change `start_cmd` in `~/.PikaReader4Pi.cfg` (see [Install / Configure PikaReader4Pi](Install-Configure-PikaReader4Pi)).
 
@@ -28,9 +28,21 @@ PikaReader4Pi watches the PikaReader process. If it exits, or stops answering HT
 For example, `/opt/pikareader/bin/PikaReader.sh`:
 ```sh
 #!/bin/sh
-cd /opt/pikareader
-exec java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/PikaReader_hs_err_%p.log -jar lib/PikaReader.jar "$@"
+export MALLOC_ARENA_MAX=2
+cd /opt/pikareader || exit 1
+exec java -XX:+UseSerialGC \
+     -Xms256m -Xmx256m -Xmn64m -XX:+AlwaysPreTouch -XX:+UseCompactObjectHeaders \
+     -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m \
+     -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/opt/pikareader/logs/hs_err_%p.log \
+     -Xlog:gc*:file=/opt/pikareader/logs/gc.log:time,uptime:filecount=3,filesize=5m \
+     -jar lib/PikaReader.jar "$@"
 ```
+These are the settings `setup.sh` uses, from [PikaReader's README](https://github.com/PikaTimer/PikaReader#recommended-jvm-settings), for a Pi with 2 GB of RAM or more:
+* **Java 21:** leave out `-XX:+UseCompactObjectHeaders`. It needs Java 25 or newer (the version on Trixie), and Java 21 won't start with it.
+* **1 GB Pi:** use `-Xms192m -Xmx192m -Xmn48m`.
+* **Several timing clients rewinding a large day of reads at the same time:** use `-Xms384m -Xmx384m -Xmn96m`.
+* `/opt/pikareader/logs` must exist and be writable by the user PikaReader runs as. Java won't start if it can't open the GC log.
+
 Make it executable: `chmod 755 /opt/pikareader/bin/PikaReader.sh`.
 
 If the launcher returns straight away (java was put in the background), PikaReader4Pi logs a warning. From then on it can only notice a hang or crash when HTTP stops answering.

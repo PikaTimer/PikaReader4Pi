@@ -7,7 +7,7 @@
   * For more detail, set `level = "debug"` in `[Logging]` and restart PikaReader4Pi.
   * `journalctl -u pikareader4pi -f` shows the same messages live. Look there if the LCD shows "Config Error", because the log file's location isn't known until the config is read.
 * **PikaReader's console output**: `/tmp/PikaReader.console.log` (the `console_log` setting). Each automatic restart adds a `==== PikaReader4Pi restarting PikaReader ... ====` banner with the reason, below the output of the run that failed. `/tmp` is cleared at boot, so copy the file before rebooting if you need it.
-* **JVM crash reports**: `/tmp/PikaReader_hs_err_*.log` (if your launcher uses the example `-XX:ErrorFile` setting).
+* **JVM crash reports**: `/opt/pikareader/logs/hs_err_*.log` (the `-XX:ErrorFile` setting in the launcher).
 * **Kernel out-of-memory kills**: `sudo dmesg | grep -i -e oom -e killed`.
 
 ## The LCD is blank or shows garbage
@@ -63,8 +63,8 @@ With no GPS or network, the time comes from the RTC. A second or two of drift af
 
 ## PikaReader keeps restarting
 * Read the restart reason in the log and in the banner in `/tmp/PikaReader.console.log`:
-  * `exit code 3: OutOfMemoryError`: raise `-Xmx` in the launcher script.
-  * `killed by SIGKILL (the kernel OOM killer?)`: the Pi ran out of memory. Lower `-Xmx`, or use a Pi with more memory.
+  * `exit code 3: OutOfMemoryError`: raise `-Xms` and `-Xmx` (keep them equal) in the launcher script, and `-Xmn` to a quarter of that.
+  * `killed by SIGKILL (the kernel OOM killer?)`: the Pi ran out of memory, or the service reached its cap (`MemoryMax`, 80% of the Pi's RAM). Lower `-Xms` and `-Xmx`, or use a Pi with more memory.
   * `not answering HTTP`: PikaReader hung. Check its console log.
 * If the log says `start_cmd returned straight away`, the launcher starts java in the background. Change it to `exec java ...` (see [Install / Configure PikaReader](Install-Configure-PikaReader)).
 * To investigate without automatic restarts, set `auto_restart = false` in `[PikaReader]`.

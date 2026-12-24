@@ -169,6 +169,9 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
   - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
   - `A_RELAY_SECRET` is kept out of the answers file (like `A_WIFI_PSK`). `config/` is 750 because PikaReader rewrites its config as 644.
+- Memory: `b_write_launcher` uses the "Recommended JVM Settings" from PikaReader's README (`-XX:+UseCompactObjectHeaders` only on Java 25+, because Java 21 won't start with it). `README.md` and the wiki's Install-Configure-PikaReader page show the same launcher: keep them in step.
+  - The unit has `MemoryMax=80%` as a backstop for java and the app together. Pi kernels boot with `cgroup_disable=memory`, so it only works with `cgroup_enable=memory` in `cmdline.txt` (`a_memory_cgroup`, also run by an update) and after a reboot.
+  - `OOMPolicy=continue` keeps the service up when java is OOM-killed, so `pikareader_supervisor` can restart it. The default would stop the whole service.
 - Re-running on an installed unit offers "update" (code and jar only, plus `b_add_log_setting`, which adds the `[Logging]` file path to a config that has none) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
