@@ -77,7 +77,7 @@ i2cdetect -y 1
 You should see:
 * `27`: the LCD
 * `40`: the INA237
-* `68`: the PiRTC's DS3231, or `51`: the custom HAT's RV-3032 (either one shows as `UU` once the RTC driver below has claimed it)
+* `68`: the PiRTC's DS3231, or `51`: the custom HAT's on-board RV-3032 (either one shows as `UU` once the RTC driver below has claimed it)
 
 PikaReader4Pi expects the LCD at 0x27 and the INA237 at 0x40.
 
@@ -107,7 +107,9 @@ The main points for this build:
   * `cgps` shows the fix.
 
 ## Custom HAT GPS (Quectel LC76G)
-The on-board GPS of the custom PikaReader4Pi HAT (see [GPIO Wiring](GPIO-Wiring)) uses the same pins and the same settings as above, with these differences. `setup.sh` takes care of them if you choose **Quectel LC76G** when it asks which GPS is fitted.
+This is for the custom PikaReader4Pi HAT's full build ([build option 1](GPIO-Wiring#option-c-custom-pikareader4pi-hat)). Build options 2 and 3 use an Adafruit GPS HAT: follow the steps above for them.
+
+The on-board GPS uses the same pins and the same settings as above, with these differences. `setup.sh` takes care of them if you choose **Quectel LC76G** when it asks which GPS is fitted.
 * It sends its data at 115200 baud, not 9600. gpsd finds the speed by itself.
 * It needs an active antenna on the HAT's J12 connector. It has no antenna of its own.
 * It doesn't need a reset at boot: it starts by itself and searches for satellites while the Pi boots. If it ever stops sending data, see [Troubleshooting](Troubleshooting#the-custom-hats-gps-sends-nothing-at-all).
@@ -169,7 +171,9 @@ The recommended PiRTC uses the DS3231 chip, which has a temperature compensated 
 Note to Raspberry Pi 5 users: the Pi 5 has a built-in RTC, but the battery is not included. If you want to use the more accurate DS3231 RTC, disable the built-in RTC first.
 
 ## Custom HAT RTC (RV-3032)
-The on-board RTC of the custom PikaReader4Pi HAT v3.1 (see [GPIO Wiring](GPIO-Wiring)) is a Micro Crystal RV-3032, not a DS3231. It is also temperature compensated, and should stay within about 2 seconds over 5 days without power. `setup.sh` does the steps below, except the test, if you choose **rv3032** as the real-time clock. They haven't been tried on a real board yet.
+This is for the custom PikaReader4Pi HAT v3.1 with the RTC on the board ([build options 1 and 2](GPIO-Wiring#option-c-custom-pikareader4pi-hat)). Build option 3 (connectors only) uses a PiRTC: follow the steps above for it. Never fit both.
+
+The on-board RTC is a Micro Crystal RV-3032, not a DS3231. It is also temperature compensated, and should stay within about 2 seconds over 5 days without power. `setup.sh` does the steps below, except the test, if you choose **rv3032** as the real-time clock. (With an Adafruit GPS it suggests `ds3231`, so change it for build option 2.) They haven't been tried on a real board yet.
 
 1. Fit a CR1225 coin cell, **+ side up**.
 2. Add `dtoverlay=i2c-rtc,rv3032` to `/boot/firmware/config.txt` (instead of the `ds3231` line), remove `fake-hwclock`, and reboot.
@@ -197,6 +201,7 @@ The fan is powered from the 5 V converter (see [Power Wiring](Power-Wiring)). Pi
   ```
   grep -A 40 'pwm-gpio-fan' /boot/firmware/overlays/README
   ```
+  Check that your fan really changes speed and doesn't tick. The overlay pulses the control wire at 50 Hz, while 4-wire fans usually expect about 25 kHz. If yours doesn't work well with it, leave its PWM wire unconnected and remove the line: most 4-wire fans then run at full speed.
 * On a **Raspberry Pi 5** you can instead use the Pi's own 4-pin fan connector, which the firmware controls automatically.
 
 # Networking

@@ -26,7 +26,7 @@ A Raspberry Pi 5 also works. PikaReader4Pi finds the Pi 5's GPIO chip automatica
 ### RTC and GPS Module for TimeSync:
 * GPS Hat | $30 | https://www.adafruit.com/product/2324
 * GPIO Stacking Header | $3 | https://www.adafruit.com/product/2223
-* 28db GPS Antenna (optional with the GPS Hat, required with the custom HAT's on-board GPS)| $8 | https://www.amazon.com/dp/B0C3H6BKHC
+* 28db GPS Antenna (optional with the GPS Hat, required with the custom HAT's on-board GPS, build option 1)| $8 | https://www.amazon.com/dp/B0C3H6BKHC
 * DS3231 Based TCXO RTC | $15 | https://www.adafruit.com/product/4282
 * CR1220 coin cells for the GPS hat and the RTC (one each)
 
@@ -75,9 +75,17 @@ There are three ways to connect the buttons, LCD, buzzer and sensors to the Pi. 
 
 **C: Custom PikaReader4Pi HAT** (the design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the repository):
 * PCB from OSH Park or another fab | ~$6-10 per board
-* Parts from the BOM in the HAT's assembly package | ~$20 per board for a full build, when you build 20. The on-board GPS and RTC are optional: they replace the GPS HAT and the PiRTC listed above. The BOM includes the GPIO stacking header.
-* For the on-board GPS: a 50 Ω u.FL to SMA adapter cable, and the 28db GPS antenna listed above
-* For the on-board RTC: a CR1225 coin cell (a CR1220 also fits)
+* Parts from your build option's BOM in the HAT's assembly package. The BOM includes the HAT's own GPIO stacking header. The prices are per board, when you build 20:
+
+| Build option | Parts | Also needed |
+|---|---|---|
+| **1. Full build** (connectors, GPS and RTC) | ~$20 | The 28db GPS antenna listed above, a 50 Ω u.FL to SMA adapter cable, and a CR1225 coin cell (a CR1220 also fits) |
+| **2. Connectors and RTC** | ~$11 | The GPS HAT listed above with its CR1220, and a CR1225 coin cell (a CR1220 also fits) |
+| **3. Connectors only** | ~$9 | The GPS HAT, a GPIO stacking header for it, the PiRTC listed above, and a CR1220 for each |
+
+Options 2 and 3 have cheaper boards, but the GPS HAT (~$30) and the PiRTC (~$15) make them cost more overall than the full build. They make sense if you already have those boards, or want fewer small parts to solder. See [GPIO Wiring](GPIO-Wiring#option-c-custom-pikareader4pi-hat) to choose.
+
+For every build option you also need:
 * JST-XH housings, crimp contacts and a crimp tool for the harnesses
 
 
