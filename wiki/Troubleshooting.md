@@ -32,11 +32,11 @@ PikaReader4Pi waits until chrony reports a stratum above 0. Press the trigger bu
 ## No GPS fix (the clock indicator never shows `G`)
 * Check the GPS on its own with `cgps`. A first fix can take several minutes, and it needs a view of the sky (use the external antenna in the case).
 * **USB-3 interference**: a device in a blue USB-3 port, including a USB network adapter, can drown out the GPS signal. Move it to a USB-2 port.
-* **Custom HAT with the on-board GPS**: it only works with an active antenna on J12. The green FIX LED is on while it has a 3D fix.
+* **Custom HAT with the on-board GPS** (build option 1): it only works with an active antenna on J12. The green FIX LED is on while it has a 3D fix.
 * Check the PPS with `sudo ppstest /dev/pps0` and the chrony sources with `chronyc sources`. The PPS source should be selected (`*`).
 
 ## The custom HAT's GPS sends nothing at all
-This is for the on-board GPS (Quectel LC76G) only. Run `gpspipe -r -n 20`. If it prints lines that start with `$G`, the GPS is working and doesn't need a reset, even if it has no fix (which is normal indoors). If there are none, the GPS may not have restarted cleanly after a very quick unplug and replug. Either unplug the unit for a few seconds, or reset the GPS:
+This is for the on-board GPS (Quectel LC76G, build option 1) only. Run `gpspipe -r -n 20`. If it prints lines that start with `$G`, the GPS is working and doesn't need a reset, even if it has no fix (which is normal indoors). If there are none, the GPS may not have restarted cleanly after a very quick unplug and replug. Either unplug the unit for a few seconds, or reset the GPS:
 ```
 sudo pinctrl set 7 op dl; sleep 0.2; sudo pinctrl set 7 ip pn
 ```
@@ -47,7 +47,7 @@ The NMEA `offset` in the chrony settings is too far from the real value, so chro
 ## The clock is wrong after the power has been off
 With no GPS or network, the time comes from the RTC. A second or two of drift after a few days off is normal. If it is out by much more:
 * Check the RTC with `sudo hwclock -r`, and check that its coin cell is fitted, + side up, and not flat.
-* **Custom HAT v3.1**: its RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
+* **Custom HAT v3.1 with the on-board RTC** (build options 1 and 2): this RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
 * Leave the unit on for at least 15 minutes with a GPS fix or a network. chrony copies the time to the RTC about every 11 minutes.
 
 ## The buttons, LED or buzzer don't work

@@ -62,10 +62,10 @@ The GPS hat and the RTC also sit on the GPIO header, so the button, LCD and sens
 |---|---|---|---|
 | Soldering | None | Through-hole connectors and jumper wires | None to a lot, depending on the build |
 | Wiring to the parts | Bare wires in screw terminals | Plug-in JST-XH harnesses | Plug-in JST-XH harnesses |
-| Boards on the Pi | 3 (EzConnect, GPS hat, RTC) | 2 (GPS hat, RTC) | 1 (with GPS and RTC on the board), or 2 with an Adafruit GPS HAT |
+| Boards on the Pi | 3 (EzConnect, GPS hat, RTC) | 2 (GPS hat, RTC) | 1, 2 or 3, depending on the [build option](#option-c-custom-pikareader4pi-hat) |
 | Best for | Prototypes, first builds | A few units built by hand | Several units, the neatest build |
 
-All three use the same pins (see the table above), so PikaReader4Pi and the Pi OS setup in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI) are the same for all of them. The exceptions are the custom HAT's on-board GPS and RTC, which need a few settings of their own: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g) and [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
+All three use the same pins (see the table above), so PikaReader4Pi and the Pi OS setup in [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI) are the same for all of them. The exceptions are the custom HAT's on-board GPS and RTC, which need a few settings of their own: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g) and [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032). A custom HAT built with connectors only has neither, so it is set up exactly like Option A.
 
 ### Option A: Pi-EzConnect HAT + Adafruit GPS HAT + RTC
 The [Adafruit Pi-EzConnect HAT](https://www.adafruit.com/product/2711) breaks every header pin out to a labelled screw terminal, so nothing needs soldering. The stack, from the bottom up:
@@ -103,22 +103,32 @@ You'll also need a JST-XH crimp tool, housings and crimp contacts for the harnes
 
 **Status: the v3.1 design is complete, but no boards have been built yet.** Order a small prototype set first, and work through **First-board checks** in the HAT's [`README.md`](https://github.com/PikaTimer/PikaReader4Pi/blob/main/assets/README.md) before you order a batch.
 
-The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. It breaks the GPIO out to right-angle JST-XH connectors, and it can also carry the GPS module and the RTC, so one board replaces all three of Option A. Its LCD connector has a built-in 3.3V/5V level shifter, so a standard 5V I2C LCD backpack plugs straight in, with no changes. The design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the PikaReader4Pi repository:
+The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. It breaks the GPIO out to right-angle JST-XH connectors, and it can also carry the GPS module and the RTC, so one board can replace all three of Option A. Its LCD connector has a built-in 3.3V/5V level shifter, so a standard 5V I2C LCD backpack plugs straight in, with no changes. The design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the PikaReader4Pi repository:
 
 | File | Use |
 |---|---|
 | `PikaReader4Pi_HAT_v3.1_gerbers.zip` | Upload this to [OSH Park](https://oshpark.com) or any other PCB fab |
-| `PikaReader4Pi_HAT_v3.1_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, plus a BOM with part numbers, pick-and-place file, assembly drawing, notes and solder paste stencil for each of two builds |
+| `PikaReader4Pi_HAT_v3.1_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, `BUILD_OPTIONS.txt`, and a folder for each of the three build options with its BOM (with part numbers), pick-and-place file, assembly drawing, notes and solder paste stencil |
 | `PikaReader4Pi_HAT_v3.1_kicad_project.zip` | KiCad schematic and board, and the scripts that generated them |
 | `preview_top.png`, `preview_bottom.png` | Renders of the board, made from the Gerbers |
 | `README.md` | The full HAT documentation: parts by feature, assembly, GPS antenna, time sync, power and reader harness notes |
 
-**Ordering:** upload the Gerber zip to OSH Park and check the layer previews. The board is about 5.7 sq in. At the time of writing that is about $28 for 3 prototype boards, or about $114 for 20 as a medium run. Any other fab that takes standard Gerbers (2 layers, 1.6 mm, 1 oz copper) works too. The parts for a full build cost about $20 per board when you build 20.
+**Ordering:** upload the Gerber zip to OSH Park and check the layer previews. The board is about 5.7 sq in. At the time of writing that is about $28 for 3 prototype boards, or about $114 for 20 as a medium run. Any other fab that takes standard Gerbers (2 layers, 1.6 mm, 1 oz copper) works too. The parts cost about $20 per board for build option 1, $11 for option 2 and $9 for option 3, when you build 20.
 
-**Builds.** Leave off the parts of a feature you don't need, and the rest still works. The 5V input parts (J9 or J10, **Q3**, D4, C1, D2 and R16) go on every board: without Q3, no 5V reaches it. The buttons and the reader RX lines also need their series resistors (R12-R15).
-* **Full build**: the connectors plus the on-board GPS (Quectel LC76G) and RTC (Micro Crystal RV-3032). The GPS has no antenna of its own: it needs an active antenna on J12 (see the notes below). This build is made for a solder paste stencil and a hot plate, in one pass: the GPS module and the RTC have pads underneath, and the GPS module allows only one reflow. An assembly service can fit it, and the assembly package's `full` folder is set up for that.
-* **With an Adafruit GPS HAT**: leave the on-board GPS parts off, keep the RTC (it also needs the hot plate), and stack the GPS HAT on top, where its antenna can see the sky. **Never fit the on-board GPS module with a GPS HAT on top**: both would drive the same pins. The assembly package's `with-Adafruit-GPS-HAT` folder covers this build.
-* **Connectors only**: leave off the GPS and RTC parts, and use the Adafruit GPS HAT and PiRTC on top, as in Option A. The surface-mount parts that are left can be soldered with an iron.
+**Build options.** The same bare board can be built three ways. Every option has the 5V protection, the power LED and the connectors in the table further down (J12 is on option 1 only):
+
+| Build option | Folder in the assembly package | On the board | You add | GPS and RTC answers in `setup.sh` |
+|---|---|---|---|---|
+| **1. Full build** | `full` | Connectors, GPS and RTC | An active GPS antenna on J12 | **Quectel LC76G**, **rv3032** |
+| **2. Connectors and RTC** | `with-Adafruit-GPS-HAT` | Connectors and RTC | An Adafruit GPS HAT on top | **Adafruit / PA1616D**, **rv3032** |
+| **3. Connectors only** | `connectors-only` | Connectors | An Adafruit GPS HAT and a PiRTC on top | **Adafruit / PA1616D**, **ds3231** |
+
+* **Build option 1** has the on-board GPS (Quectel LC76G) and RTC (Micro Crystal RV-3032), so nothing has to be stacked on it. The GPS has no antenna of its own (see the notes below). It is made for a solder paste stencil and a hot plate, in one pass: the GPS module and the RTC have pads underneath, and the GPS module allows only one reflow. An assembly service can also build it.
+* **Build option 2** leaves off the GPS parts. The Adafruit GPS HAT goes on top, where its antenna can see the sky. The RTC still needs the hot plate. When you choose the Adafruit GPS, `setup.sh` suggests `ds3231` for the RTC: change it to `rv3032`.
+* **Build option 3** also leaves off the RTC and its coin-cell holder. Put the GPS HAT on a stacking header and plug the PiRTC on top, as in Option A. You can also use another 3.3V I2C clock board, sharing J3 with the INA237. The surface-mount parts that are left can be soldered with an iron.
+* **Never fit two GPSs or two RTCs.** An on-board GPS and a GPS HAT would drive the same pins, and the Pi should have only one RTC.
+* **Use the stencil from your option's folder.** The paste layer in the Gerber zip is for build option 1 only.
+* **Leaving off more parts:** you can also leave off the parts of any other feature you don't need, and the rest still works. The 5V input parts (J9 or J10, **Q3**, D4, C1, D2 and R16) go on every board: without Q3, no 5V reaches it. The buttons and the reader RX lines also need their series resistors (R12-R15). The HAT's `README.md` lists the parts by feature.
 
 **Connectors** (JST-XH, pin 1 = square pad):
 
@@ -132,15 +142,15 @@ The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. I
 | J11 | Buzzer | + (pin 35) | GND | — | — |
 | J9 | 5V power input, **screw terminal** (not JST), up to about 3 A | +5V (left) | GND (right) | — | — |
 | J10 | Heavy 5V power input (18 AWG wire pads) | +5V | GND | — | — |
-| J12 | u.FL socket for the GPS antenna (full build) | | | | |
+| J12 | u.FL socket for the GPS antenna (build option 1) | | | | |
 | J7, J8 | UART reader connectors, 5 pins (reserved for future TTL readers; pinout in the HAT's `README.md`) | | | | |
 
 Notes:
 * **J2 (LCD) is level-shifted**: its I2C lines run at 5V through two transistors, so the LCD backpack's own pull-up resistors can stay fitted. The Pi's I2C bus, the RTC and J3 (INA237) stay at 3.3V. Don't plug a device with pull-ups to 5V into J3; use J2 for that.
 * **R1** sets the reading LED's current: 330 Ω by default. If your switch's LED has its own resistor (see above), you can fit 0 Ω or a wire link instead.
 * **Power**: the HAT powers the Pi through the header, from J9 or J10 (see [Power Wiring](Power-Wiring)). Don't plug in USB-C at the same time. The board blocks a reversed 5V supply, and the red PWR LED shows it has power. It has no fuse, and a supply above 5V (e.g. 12V) will damage the board and the Pi.
-* **GPS antenna** (full build): use a 3-5V active antenna of about 28 dB with an SMA plug, through a 50 Ω u.FL-to-SMA adapter on J12. Any extension cable must be 50 Ω too, not 75 Ω TV cable. The antenna needs a view of the sky, away from the RFID antennas. For an antenna below 17 dB, change R9-R11 as described in the HAT's `README.md`. The green FIX LED is on while the GPS has a 3D fix.
-* **Coin cell**: it backs up the RTC only, and slides out at the right edge of the board, + side up. Fit a CR1225 (a CR1220 also fits) and change it every 5 years.
+* **GPS antenna** (build option 1): use a 3-5V active antenna of about 28 dB with an SMA plug, through a 50 Ω u.FL-to-SMA adapter on J12. Any extension cable must be 50 Ω too, not 75 Ω TV cable. The antenna needs a view of the sky, away from the RFID antennas. For an antenna below 17 dB, change R9-R11 as described in the HAT's `README.md`. The green FIX LED is on while the GPS has a 3D fix.
+* **Coin cell** (build options 1 and 2): it backs up the on-board RTC only, and slides out at the right edge of the board, + side up. Fit a CR1225 (a CR1220 also fits) and change it every 5 years.
 * **Stacking**: the HAT can go anywhere in a stack of boards, on 11 mm standoffs. Wire J9 first, because its screws face up. Boards that use SPI won't work with it, and other boards must keep off the pins it uses (listed in the HAT's `README.md`).
-* **Pi OS setup**: the on-board GPS uses the same pins and overlay as the Adafruit GPS HAT, but needs its own NMEA offset: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g). The on-board RTC is a different chip from the PiRTC. It has its own overlay, and **its battery backup must be turned on once per board**: see [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032). `setup.sh` does all of this if you choose **Quectel LC76G** and **rv3032**. A PWM fan on J5 uses the same `pwm-gpio-fan` overlay described there.
+* **Pi OS setup**: the on-board GPS (build option 1) uses the same pins and overlay as the Adafruit GPS HAT, but needs its own NMEA offset: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g). The on-board RTC (build options 1 and 2) is a different chip from the PiRTC. It has its own overlay, and **its battery backup must be turned on once per board**: see [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032). `setup.sh` does all of this if you give it the answers for your build option from the table above. Build option 3 uses the standard GPS HAT and PiRTC setup. A PWM fan on J5 uses the same `pwm-gpio-fan` overlay described there.
 * See the HAT's `README.md` for the parts list by feature, assembly order, GPS antenna options, and the reader connector pinouts.

@@ -57,7 +57,7 @@ These are the settings `setup.sh` uses, from [PikaReader's README](https://githu
 
 After a restart, PikaReader's console output is appended to `console_log` below a banner, so the crash's output is kept.
 
-The design files for an optional custom HAT (connectors, GPS and RTC on one board) are in [`assets`](assets/README.md).
+The design files for an optional custom HAT (connectors on one board, with or without an on-board GPS and RTC) are in [`assets`](assets/README.md).
 The [GPIO Wiring](https://github.com/PikaTimer/PikaReader4Pi/wiki/GPIO-Wiring) wiki page compares it with the other ways to wire a unit.
 
 See the wiki pages at https://github.com/PikaTimer/PikaReader4Pi/wiki for more details.
