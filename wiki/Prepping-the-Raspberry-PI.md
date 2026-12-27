@@ -175,7 +175,7 @@ The recommended PiRTC uses the DS3231 chip, which has a temperature compensated 
 Note to Raspberry Pi 5 users: the Pi 5 has a built-in RTC, but the battery is not included. If you want to use the more accurate DS3231 RTC, disable the built-in RTC first.
 
 ## Custom HAT RTC (RV-3032)
-This is for the custom PikaReader4Pi HAT v3.1 with the RTC on the board ([build options 1 and 2](GPIO-Wiring#option-c-custom-pikareader4pi-hat)). Build option 3 (connectors only) uses a PiRTC: follow the steps above for it. Never fit both.
+This is for the custom PikaReader4Pi HAT with the RTC on the board ([build options 1 and 2](GPIO-Wiring#option-c-custom-pikareader4pi-hat)). Build option 3 (connectors only) uses a PiRTC: follow the steps above for it. Never fit both.
 
 The on-board RTC is a Micro Crystal RV-3032, not a DS3231. It is also temperature compensated, and should stay within about 2 seconds over 5 days without power. `setup.sh` does the steps below, except the test, if you choose **rv3032** as the real-time clock. (With an Adafruit GPS it suggests `ds3231`, so change it for build option 2.) They haven't been tried on a real board yet.
 

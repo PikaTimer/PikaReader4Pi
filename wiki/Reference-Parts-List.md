@@ -81,12 +81,17 @@ There are three ways to connect the buttons, LCD, buzzer and sensors to the Pi. 
 |---|---|---|
 | **1. Full build** (connectors, GPS and RTC) | ~$20 | The 28db GPS antenna listed above, a 50 Ω u.FL to SMA adapter cable, and a CR1225 coin cell (a CR1220 also fits) |
 | **2. Connectors and RTC** | ~$11 | The GPS HAT listed above with its CR1220, and a CR1225 coin cell (a CR1220 also fits) |
-| **3. Connectors only** | ~$9 | The GPS HAT, a GPIO stacking header for it, the PiRTC listed above, and a CR1220 for each |
+| **3. Connectors only** | ~$8 | The GPS HAT, a GPIO stacking header for it, the PiRTC listed above, and a CR1220 for each |
 
 Options 2 and 3 have cheaper boards, but the GPS HAT (~$30) and the PiRTC (~$15) make them cost more overall than the full build. They make sense if you already have those boards, or want fewer small parts to solder. See [GPIO Wiring](GPIO-Wiring#option-c-custom-pikareader4pi-hat) to choose.
 
 For every build option you also need:
 * JST-XH housings, crimp contacts and a crimp tool for the harnesses
+* For the 5V power lead to J9 (JST-VH, see [Power Wiring](Power-Wiring#custom-hat-power-plug-j9)):
+  * a JST VHR-2N housing and two JST SVH-41T-P1.1 contacts
+  * 16 AWG wire (the 22 gauge wire listed above is too thin for this)
+  * an inline fuse holder with a fuse of 10 A or less
+  * a crimp tool that takes JST-VH contacts on 16 AWG wire. Many JST-XH tools don't. You can also buy a ready-made lead with a VHR-2N plug: make sure it is 16 AWG, and check its polarity
 
 
 ## Base Cost: About $350

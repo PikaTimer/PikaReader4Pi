@@ -97,23 +97,23 @@ The PiRTC still plugs on top of the GPS hat, so keep the connectors clear of its
 You'll also need a JST-XH crimp tool, housings and crimp contacts for the harnesses (assortment kits are cheap).
 
 ### Option C: Custom PikaReader4Pi HAT
-<img width="400" alt="PikaReader4Pi HAT v3.1, top view" src="images/pikareader4pi-hat-v3.1-top.png" /> <img width="400" alt="PikaReader4Pi HAT v3.1, bottom view" src="images/pikareader4pi-hat-v3.1-bottom.png" />
+<img width="400" alt="PikaReader4Pi HAT v3.2, top view" src="images/pikareader4pi-hat-v3.2-top.png" /> <img width="400" alt="PikaReader4Pi HAT v3.2, bottom view" src="images/pikareader4pi-hat-v3.2-bottom.png" />
 
-*HAT v3.1, top and bottom. The table on the underside lists what each connector is for.*
+*HAT v3.2, top and bottom. The table on the underside lists what each connector is for.*
 
-**Status: the v3.1 design is complete, but no boards have been built yet.** Order a small prototype set first, and work through **First-board checks** in the HAT's [`README.md`](https://github.com/PikaTimer/PikaReader4Pi/blob/main/assets/README.md) before you order a batch.
+**Status: the v3.2 design is complete, but no boards have been built yet.** Order a small prototype set first, and work through **First-board checks** in the HAT's [`README.md`](https://github.com/PikaTimer/PikaReader4Pi/blob/main/assets/README.md) before you order a batch.
 
-The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. It breaks the GPIO out to right-angle JST-XH connectors, and it can also carry the GPS module and the RTC, so one board can replace all three of Option A. Its LCD connector has a built-in 3.3V/5V level shifter, so a standard 5V I2C LCD backpack plugs straight in, with no changes. The design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the PikaReader4Pi repository:
+The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. It breaks the GPIO out to right-angle JST-XH connectors, takes its 5V power through a heavier JST-VH plug, and can also carry the GPS module and the RTC, so one board can replace all three of Option A. Its LCD connector has a built-in 3.3V/5V level shifter, so a standard 5V I2C LCD backpack plugs straight in, with no changes. The design files are in the [`assets` directory](https://github.com/PikaTimer/PikaReader4Pi/tree/main/assets) of the PikaReader4Pi repository:
 
 | File | Use |
 |---|---|
-| `PikaReader4Pi_HAT_v3.1_gerbers.zip` | Upload this to [OSH Park](https://oshpark.com) or any other PCB fab |
-| `PikaReader4Pi_HAT_v3.1_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, `BUILD_OPTIONS.txt`, and a folder for each of the three build options with its BOM (with part numbers), pick-and-place file, assembly drawing, notes and solder paste stencil |
-| `PikaReader4Pi_HAT_v3.1_kicad_project.zip` | KiCad schematic and board, and the scripts that generated them |
+| `PikaReader4Pi_HAT_v3.2_gerbers.zip` | Upload this to [OSH Park](https://oshpark.com) or any other PCB fab |
+| `PikaReader4Pi_HAT_v3.2_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, `BUILD_OPTIONS.txt`, and a folder for each of the three build options with its BOM (with part numbers), pick-and-place file, assembly drawing, notes and solder paste stencil |
+| `PikaReader4Pi_HAT_v3.2_kicad_project.zip` | KiCad schematic and board, and the scripts that generated them |
 | `preview_top.png`, `preview_bottom.png` | Renders of the board, made from the Gerbers |
 | `README.md` | The full HAT documentation: parts by feature, assembly, GPS antenna, time sync, power and reader harness notes |
 
-**Ordering:** upload the Gerber zip to OSH Park and check the layer previews. The board is about 5.7 sq in. At the time of writing that is about $28 for 3 prototype boards, or about $114 for 20 as a medium run. Any other fab that takes standard Gerbers (2 layers, 1.6 mm, 1 oz copper) works too. The parts cost about $20 per board for build option 1, $11 for option 2 and $9 for option 3, when you build 20.
+**Ordering:** upload the Gerber zip to OSH Park and check the layer previews. The board is about 5.7 sq in. At the time of writing that is about $28 for 3 prototype boards, or about $114 for 20 as a medium run. Any other fab that takes standard Gerbers (2 layers, 1.6 mm, 1 oz copper) works too. The parts cost about $20 per board for build option 1, $11 for option 2 and $8 for option 3, when you build 20.
 
 **Build options.** The same bare board can be built three ways. Every option has the 5V protection, the power LED and the connectors in the table further down (J12 is on option 1 only):
 
@@ -128,9 +128,9 @@ The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. I
 * **Build option 3** also leaves off the RTC and its coin-cell holder. Put the GPS HAT on a stacking header and plug the PiRTC on top, as in Option A. You can also use another 3.3V I2C clock board, sharing J3 with the INA237. The surface-mount parts that are left can be soldered with an iron.
 * **Never fit two GPSs or two RTCs.** An on-board GPS and a GPS HAT would drive the same pins, and the Pi should have only one RTC.
 * **Use the stencil from your option's folder.** The paste layer in the Gerber zip is for build option 1 only.
-* **Leaving off more parts:** you can also leave off the parts of any other feature you don't need, and the rest still works. The 5V input parts (J9 or J10, **Q3**, D4, C1, D2 and R16) go on every board: without Q3, no 5V reaches it. The buttons and the reader RX lines also need their series resistors (R12-R15). The HAT's `README.md` lists the parts by feature.
+* **Leaving off more parts:** you can also leave off the parts of any other feature you don't need, and the rest still works. The 5V input parts (J9, **Q3**, D4, C1, D2 and R16) go on every board: without Q3, no 5V reaches it. The buttons and the reader RX lines also need their series resistors (R12-R15). The HAT's `README.md` lists the parts by feature.
 
-**Connectors** (JST-XH, pin 1 = square pad):
+**Connectors** (JST-XH except J9 and J12; pin 1 = square pad):
 
 | Connector | Part | Pin 1 | Pin 2 | Pin 3 | Pin 4 |
 |---|---|---|---|---|---|
@@ -140,17 +140,16 @@ The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. I
 | J5 | PWM fan | +5V | GND | PWM (pin 12) | — |
 | J6 | Trigger button | Button (pin 38) | GND | — | — |
 | J11 | Buzzer | + (pin 35) | GND | — | — |
-| J9 | 5V power input, **screw terminal** (not JST), up to about 3 A | +5V (left) | GND (right) | — | — |
-| J10 | Heavy 5V power input (18 AWG wire pads) | +5V | GND | — | — |
+| J9 | 5V power input, **JST-VH**, up to 10 A with 16 AWG wire | +5V (upper) | GND (lower) | — | — |
 | J12 | u.FL socket for the GPS antenna (build option 1) | | | | |
 | J7, J8 | UART reader connectors, 5 pins (reserved for future TTL readers; pinout in the HAT's `README.md`) | | | | |
 
 Notes:
 * **J2 (LCD) is level-shifted**: its I2C lines run at 5V through two transistors, so the LCD backpack's own pull-up resistors can stay fitted. The Pi's I2C bus, the RTC and J3 (INA237) stay at 3.3V. Don't plug a device with pull-ups to 5V into J3; use J2 for that.
 * **R1** sets the reading LED's current: 330 Ω by default. If your switch's LED has its own resistor (see above), you can fit 0 Ω or a wire link instead.
-* **Power**: the HAT powers the Pi through the header, from J9 or J10 (see [Power Wiring](Power-Wiring)). Don't plug in USB-C at the same time. The board blocks a reversed 5V supply, and the red PWR LED shows it has power. It has no fuse, and a supply above 5V (e.g. 12V) will damage the board and the Pi.
+* **Power**: the HAT powers the Pi through the header, from J9 on the left edge (see [Power Wiring](Power-Wiring#custom-hat-power-plug-j9) for the plug and wire). Don't plug in USB-C at the same time. The board blocks a reversed 5V supply, and the red PWR LED shows it has power. It has no fuse, and a higher voltage (e.g. 12V) will damage the board and the Pi.
 * **GPS antenna** (build option 1): use a 3-5V active antenna of about 28 dB with an SMA plug, through a 50 Ω u.FL-to-SMA adapter on J12. Any extension cable must be 50 Ω too, not 75 Ω TV cable. The antenna needs a view of the sky, away from the RFID antennas. For an antenna below 17 dB, change R9-R11 as described in the HAT's `README.md`. The green FIX LED is on while the GPS has a 3D fix.
 * **Coin cell** (build options 1 and 2): it backs up the on-board RTC only, and slides out at the right edge of the board, + side up. Fit a CR1225 (a CR1220 also fits) and change it every 5 years.
-* **Stacking**: the HAT can go anywhere in a stack of boards, on 11 mm standoffs. Wire J9 first, because its screws face up. Boards that use SPI won't work with it, and other boards must keep off the pins it uses (listed in the HAT's `README.md`).
+* **Stacking**: the HAT can go anywhere in a stack of boards, on 11 mm standoffs. J9 can be plugged in with a board on top, but its plug sticks out about 13 mm past the left edge, so leave room in the case. Boards that use SPI won't work with it, and other boards must keep off the pins it uses (listed in the HAT's `README.md`).
 * **Pi OS setup**: the on-board GPS (build option 1) uses the same pins and overlay as the Adafruit GPS HAT, but needs its own NMEA offset: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g). The on-board RTC (build options 1 and 2) is a different chip from the PiRTC. It has its own overlay, and **its battery backup must be turned on once per board**: see [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032). `setup.sh` does all of this if you give it the answers for your build option from the table above. Build option 3 uses the standard GPS HAT and PiRTC setup. For a PWM fan on J5, see [PWM fan on pin 12](Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
 * See the HAT's `README.md` for the parts list by feature, assembly order, GPS antenna options, and the reader connector pinouts.

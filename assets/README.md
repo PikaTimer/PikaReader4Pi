@@ -1,22 +1,10 @@
-# PikaReader4Pi HAT — v3.1
+# PikaReader4Pi HAT — v3.2
 
-A 2-layer Raspberry Pi 4B HAT (65 × 56.5 mm, standard outline, four M2.5 holes) with JST-XH connectors, and an optional GPS and real-time clock. It works anywhere in a HAT stack. The same bare board can be built three ways: see **Build options**.
+A 2-layer Raspberry Pi 4B HAT (65 × 56.5 mm, standard outline, four M2.5 holes) with JST connectors, and an optional GPS and real-time clock. It works anywhere in a HAT stack. The same bare board can be built three ways: see **Build options**.
 
 **Status: design complete, not yet built.** It passes every rule check and an independent netlist check of the finished Gerbers. It hasn't been opened in KiCad or built. Before ordering 20, run KiCad's DRC and build a prototype set (see **First-board checks**).
 
 For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.com/PikaTimer/PikaReader4Pi/wiki/GPIO-Wiring) wiki page.
-
-## Changes from v3.0
-
-Only the clock, the parts next to it and the GPS antenna line changed. Every connector, pinout, mounting hole and other part is the same.
-
-| Area | v3.1 | Why |
-|---|---|---|
-| RTC (U4) | Micro Crystal **RV-3032-C7** (was DS3231SN) | About $11 cheaper, far lower battery drain, and suits stencil and hot-plate assembly. Accuracy when new is slightly better (±1.5 against ±2 ppm), but it may age more in the first year (up to ±3 ppm) |
-| RTC parts | New: R17 (1 kΩ) and C10 (100 nF) on the battery pin, R18 (10 kΩ) on the unused event pin. C5 moved next to U4 | Micro Crystal's recommended circuit |
-| RTC software | I2C address **0x51** (was 0x68), overlay `rv3032` (was `ds3231`), and a **one-time setup** | See **RTC setup, once per board** |
-| Coin cell | Silkscreen now says CR1225 | Largest cell the holder takes |
-| GPS antenna line | Ground copper on both sides of the line from J12 to the GPS module, with three more ground vias | The line was about 80 Ω; it is now about 50 Ω (see **GPS antenna**) |
 
 ## Design notes
 
@@ -26,15 +14,15 @@ Only the clock, the parts next to it and the GPS antenna line changed. Every con
 | GPS antenna input | 12 dB resistor pad (R9, R10, R11), ESD part (D3), short-proof antenna supply (R8, L1) | Quectel allows less than 17 dB of total antenna gain; a 28 dB antenna would overload the module |
 | RTC (U4) | Micro Crystal **RV-3032-C7** (temperature-compensated) | Low drift when powered off with no GPS, and very low battery drain |
 | Coin cell (BT1) | Feeds the RTC only, and slides out to the **right edge** of the board | The GPS would drain it in months. It can be changed from the side with another board on top |
-| 5 V input (J9) | **2.54 mm screw terminal** (Adafruit 2138), wires enter at the bottom edge | No crimping for the supply wires |
-| 5 V protection | Q3 blocks a reversed supply, D4 clamps surges, D2 shows power | Bare wires in a screw terminal are easy to swap |
+| 5 V input (J9) | **JST VH plug**, 2 pins, on the left edge | 10 A with 16 AWG wire, enough for the Pi and two readers, and the plug only fits one way round |
+| 5 V protection | Q3 blocks a reversed supply, D4 clamps surges, D2 shows power | The plug is keyed, but a harness can still be made with its wires swapped |
 | J4, J6 | Set back 6 mm from the right edge | They face the Pi's 16 mm tall USB jacks, and the plugs need the room |
-| J5 (fan) | On the **left** edge, below J3 | Same reason |
+| J5 (fan) | On the **bottom** edge, between J7 and J11 | Keeps it clear of the USB jacks too |
 | Reader RX, buttons | 1 kΩ in series (R12–R15) | Protects the Pi from wiring mistakes and static |
 | J1 | Stacking header (Adafruit 2223) by default | So a board can go on top |
 | C1 | 5.8 mm tall SMD part | Fits under another board |
 | FIX LED (D1) | **On = 3D fix.** Off = no fix | |
-| 5 V copper | 2.8 mm trunk to the Pi, 6.8 mm reader bus | Margin for two TSL 3417 readers |
+| 5 V copper | At least 2.6 mm wide from J9 to the Pi, 6.8 mm reader bus | Margin for two TSL 3417 readers |
 
 **Software:** the on-board GPS talks at **115200 baud** (the Adafruit GPS HAT uses 9600), and takes Quectel `$PAIR` commands instead of `$PMTK`. GPIO7 (pin 26) resets it, for recovery only. Choose **Quectel LC76G** when `setup.sh` asks which GPS is fitted.
 
@@ -42,9 +30,9 @@ Only the clock, the parts next to it and the GPS antenna line changed. Every con
 
 | File | Use |
 |---|---|
-| `PikaReader4Pi_HAT_v3.1_gerbers.zip` | **Upload this to oshpark.com.** Gerbers (Protel names) and drill file, ground plane filled, with a paste layer (`.GTP`) |
-| `PikaReader4Pi_HAT_v3.1_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, `BUILD_OPTIONS.txt`, and a folder for each of the three build options with its BOM, pick-and-place file, drawing, notes and solder paste stencil. It also has a copy of the designer's notes: where they differ from this file, follow this file |
-| `PikaReader4Pi_HAT_v3.1_kicad_project.zip` | KiCad 7/8 project (`PikaReader4Pi_HAT.kicad_pcb` / `.kicad_sch` / `.kicad_pro`), everything above, and `generator/`. The ground plane is saved **unfilled**: press **B** after opening |
+| `PikaReader4Pi_HAT_v3.2_gerbers.zip` | **Upload this to oshpark.com.** Gerbers (Protel names) and drill file, ground plane filled, with a paste layer (`.GTP`) |
+| `PikaReader4Pi_HAT_v3.2_assembly_package.zip` | For an assembly service, or to build it yourself: Gerbers, `BUILD_OPTIONS.txt`, and a folder for each of the three build options with its BOM, pick-and-place file, drawing, notes and solder paste stencil. It also has a copy of the designer's notes: where they differ from this file, follow this file |
+| `PikaReader4Pi_HAT_v3.2_kicad_project.zip` | KiCad 7/8 project (`PikaReader4Pi_HAT.kicad_pcb` / `.kicad_sch` / `.kicad_pro`), everything above, and `generator/`. The ground plane is saved **unfilled**: press **B** after opening |
 | `generator/` (in the KiCad zip) | Python scripts that produce everything. `verify_gerbers.py` checks the finished Gerbers against the schematic, and `verify_rf.py` checks the GPS antenna line |
 | `preview_top.png`, `preview_bottom.png` | Renders of the Gerbers |
 
@@ -56,15 +44,16 @@ Only the clock, the parts next to it and the GPS antenna line changed. Every con
 |---|---|---|---|---|---|---|---|
 | J2 | I2C LCD (5 V logic) | left | SDA (pin 3 via Q1) | SCL (pin 5 via Q2) | **+5V** | GND | — |
 | J3 | INA237 voltmeter | left | SDA (pin 3) | SCL (pin 5) | **+3.3V** | GND | — |
-| J5 | 5 V PWM fan | left | +5V | GND | PWM: pin 12 (GPIO18) via R2 | — | — |
 | J4 | Start button + Reading LED | right, set back | pin 40 (GPIO21) via R14 | GND | pin 36 (GPIO16) via R1 | GND | — |
 | J6 | Trigger button | right, set back | pin 38 (GPIO20) via R15 | GND | — | — | — |
 | J8 | UART reader 1, ttyAMA4 | bottom | pin 21 (GPIO9, Pi RX) via R12 | pin 24 (GPIO8, Pi TX) | +5V | GND | EN: pin 29 (GPIO5) via R4 |
 | J7 | UART reader 2, ttyAMA5 | bottom | pin 33 (GPIO13, Pi RX) via R13 | pin 32 (GPIO12, Pi TX) | +5V | GND | EN: pin 31 (GPIO6) via R5 |
+| J5 | 5 V PWM fan | bottom | +5V | GND | PWM: pin 12 (GPIO18) via R2 | — | — |
 | J11 | Active piezo buzzer | bottom | pin 35 (GPIO19) | GND | — | — | — |
-| J9 | 5 V input, screw terminal | bottom | **+5V** (left) | GND (right) | — | — | — |
-| J10 | 5 V input, 18 AWG wire pads | top side | **+5V** (square) | GND | — | — | — |
+| J9 | 5 V input, **JST VH** | left | **+5V** (upper) | GND (lower) | — | — | — |
 | J12 | u.FL, GPS antenna | — | | | | | |
+
+Left edge, top to bottom: J2, J3, J9. Bottom edge, left to right: J8, J7, J5, J11. All of them are JST XH except J9 (JST VH) and J12.
 
 J7 and J8 use the same pin order, so one harness fits either: the reader's **TX goes to pin 1** and its **RX to pin 2**.
 
@@ -72,10 +61,24 @@ On-board: GPS on pins 8/10 (UART0), PPS on pin 7 (GPIO4), GPS reset on pin 26 (G
 
 ## Stacking
 
-- **Any position works.** Use 11 mm standoffs between boards: the screw terminal may be up to 9 mm tall. J1's pins still go about 5.9 mm into the next board's socket at that spacing.
-- Wire J9 before fitting a board on top, because its screws face up.
+- **Any position works.** Use 11 mm standoffs between boards: the tallest part is J9's header, 8.5 mm. J1's pins still go about 5.9 mm into the next board's socket at that spacing.
+- J9's plug is 10.5 mm tall, but that part sits outside the board edge, so it can be plugged in with a board on top.
 - **Pins other boards must not use:** GPIO 2–9, 12–16 and 18–21. GPIO 2 and 3 (I2C) can be shared if addresses don't clash. GPIO 10, 11, 17 and 22–27 are free.
 - **SPI HATs won't work**: J8 and the GPS reset use SPI0 pins.
+
+## Power input (J9)
+
+| Part | Number |
+|---|---|
+| Header on the board | JST **S2P-VH(LF)(SN)** (Digi-Key 455-S2P-VH-ND), 3.96 mm pitch, side entry. It is in the BOM |
+| Plug housing | JST **VHR-2N** |
+| Contacts (2) | JST **SVH-41T-P1.1**, 20 to 16 AWG, insulation 1.7 to 3.0 mm |
+
+- **Wire it with 16 AWG for the full 10 A rating.** The upper pin is **+5 V**, the lower is GND. Check the polarity with a meter before the first plug-in.
+- **Load:** a Pi 4B at full load with one TSL 3417 on J7 or J8 draws about 5 A, with two about 7 A.
+- **Voltage drop at 7 A (calculated):** about 30 mV in the board's 5 V copper to the Pi and 7 mV in the ground plane, up to 32 mV in Q3, and up to 0.14 V in new VH contacts at JST's limit. Use a **5.1 to 5.2 V** supply and short leads.
+- **Space:** the plug reaches about 13 mm past the left edge, plus the wire bend. The header's bare pins reach about 8 mm. The plug sits above the Pi's microSD end, about 13 mm above the Pi's board, so keep the wires clear of the card.
+- **The plug is keyed, but it doesn't stop a wrong voltage.** A 12 V supply on a VH plug fits, and would damage the board and the Pi. Label the harness.
 
 ## GPS antenna
 
@@ -95,12 +98,12 @@ Made for a **28 dB, 3–5 V active antenna with an SMA plug**, through a u.FL-to
 
 **Antenna line check (22 December 2026).** Quectel asks for 50 Ω, as short as possible. These figures are calculated from the finished Gerbers, not measured on a board:
 
-| | Without the ground copper | v3.1 |
-|---|---|---|
-| Impedance along the line | 75 to 83 Ω | 47 to 53 Ω |
-| VSWR seen by a 28 dB antenna | 1.7 | 1.2 |
-| VSWR with the resistor pad bypassed (low-gain antenna) | 2.2 | 1.2 |
-| Extra loss on top of the 12 dB pad | 0.3 to 0.4 dB | under 0.1 dB |
+| | Calculated |
+|---|---|
+| Impedance along the line | 47 to 53 Ω |
+| VSWR seen by a 28 dB antenna | 1.2 |
+| VSWR with the resistor pad bypassed (low-gain antenna) | 1.2 |
+| Extra loss on top of the 12 dB pad | under 0.1 dB |
 
 - **Length:** 15 mm from J12 to the module, including six small parts. At 50 Ω that loses about 0.1 dB, so it isn't too long.
 - **Added capacitance:** D3 adds 0.06 pF (Quectel allows 0.6 pF). L1 is about 1.4 kΩ at the GPS frequency, so it barely loads the line.
@@ -166,7 +169,7 @@ Option 3 still has the 5 V protection, the power LED and the small parts the con
 
 | Feature | Parts | Pi OS setup |
 |---|---|---|
-| **Base** (always) | J1, J9 or J10, Q3, D4, C1, D2, R16 | — |
+| **Base** (always) | J1, J9, Q3, D4, C1, D2, R16 | — |
 | I2C LCD | J2, Q1, Q2, R6, R7 | `dtparam=i2c_arm=on` |
 | INA237 voltmeter | J3 | `dtparam=i2c_arm=on` |
 | Start button + Reading LED | J4, R1, R14 | `gpio=21=ip,pu` |
@@ -190,12 +193,11 @@ The full parts list, with part numbers, is in the assembly package BOM.
 
 | | Per board | 20 boards |
 |---|---|---|
-| v3.0 | $31.35 | $627 |
-| **v3.1 option 1, full build** | **$20.49** | **$410** |
-| **v3.1 option 2, connectors and RTC** | **$11.29** | **$226** |
-| **v3.1 option 3, connectors only** | **$8.55** | **$171** |
+| Option 1, full build | $19.83 | $397 |
+| Option 2, connectors and RTC | $10.63 | $213 |
+| Option 3, connectors only | $7.89 | $158 |
 
-Prices are for a 20-board build, checked 2 to 22 December 2026; small resistors and capacitors are estimates. This excludes the PCB, stencil, coin cell, standoffs, antenna and u.FL adapter, and the external GPS and RTC that options 2 and 3 need.
+Prices are for a 20-board build, checked 2 to 27 December 2026; small resistors and capacitors are estimates. This excludes the PCB, stencil, coin cell, standoffs, J9's plug, antenna and u.FL adapter, and the external GPS and RTC that options 2 and 3 need.
 
 Stock to watch: Digi-Key showed 306 LC76GABMD. If the SI4497DY is short, the SI4459ADY has the same pinout. For the RTC, **don't substitute the RV-3028-C7**: same size, but not temperature-compensated.
 
@@ -350,10 +352,10 @@ The GPS isn't on the cell, on purpose. It would cut the life to months, and afte
 ## Power notes
 
 - The board powers the Pi through header pins 2 and 4. **Don't also plug in USB-C.** Q3 blocks a reversed supply, but not current flowing back out of the board.
-- **There is no fuse on the board.** Fuse the supply lead.
-- **J9 is for loads up to about 3 A.** It takes 20–26 AWG wire. The KF120 maker rates it at 6 A, but one seller lists only 2.5 A. Above 3 A, use J10 with 18 AWG wire.
-- A TSL 3417 can draw 2.0 A and a Pi 4B up to 3 A, so use J10 with any TSL. For two TSLs use a 5 V supply of at least 35 W.
-- D4 protects against short surges, not a wrong supply. A 12 V supply on J9 will damage the board and the Pi.
+- **There is no fuse on the board.** Fuse the supply lead at 10 A or less.
+- For J9's plug, wire size and voltage drop, see **Power input (J9)**.
+- A TSL 3417 can draw 2.0 A and a Pi 4B up to 3 A. For two TSLs use a 5 V supply of at least 35 W.
+- D4 protects against short surges, not a wrong supply.
 - **Pi GPIO is 3.3 V only.** J2 is level-shifted for 5 V devices; J3 is on the 3.3 V bus. Reader signal lines must be 3.3 V.
 - GPIO8/9 (J8) and GPIO7 (GPS reset) are SPI0 pins, so keep SPI0 disabled.
 - J11: use an active **piezo** buzzer drawing 10 mA or less at 3.3 V. It runs straight from GPIO19; a 5 V driver was considered and dropped. For more volume, try PUI Audio AI-4228-TF-LW140-3-R (about $3.70, 41.8 mm panel mount, 3–20 V, 105 dB at 10 cm on 12 V). Estimated about 94 dB on 3.3 V, against about 75 dB for small ones; not yet tested. Mount it with the sound hole facing out of the case.
@@ -377,7 +379,7 @@ Made for **stencil and hot plate**. All SMT parts are on top and the bottom is f
 
 2. **Reflow once.** Quectel allows the GPS module (option 1) only one reflow, so finish all the SMT in one pass. Limits for lead-free paste, measured on the board and not on the plate: 150–200 °C for 70–120 s, above 217 °C for 40–70 s, peak 235–246 °C, never above 246 °C. (The peak is from Quectel's LC76G guide, the times from its guides for similar modules.) Try the plate on a spare board with a thermocouple first.
 3. **Inspect U3 and U4**, if your option has them. U4's pads are mostly under the part, so check it with a magnifier for bridges. Hot-air rework on U4: 270 °C or less.
-4. **Then solder the through-hole parts by hand:** JST connectors, J9 (wire entry towards the edge), and J1 on the **bottom**. Don't trim J1's pins.
+4. **Then solder the through-hole parts by hand:** the JST connectors, with J9 on the left edge, and J1 on the **bottom**. J9's two pins are thicker than the rest and its GND pin joins the ground plane, so they need more heat. Don't trim J1's pins.
 5. **Don't clean the board ultrasonically** (options 1 and 2). It can break the crystal inside U4.
 6. Options 1 and 2: keep solder and flux off the round pad under BT1: it is the cell's negative contact. Insert the CR1225 from the right, **+ facing up**.
 7. Options 1 and 2: do the **RTC setup**.
@@ -387,22 +389,24 @@ Made for **stencil and hot plate**. All SMT parts are on top and the bottom is f
 ## First-board checks
 
 1. Open the project in KiCad, press B, and run DRC and ERC.
-2. Before connecting a Pi, feed 5 V from a current-limited supply: the PWR LED lights. Then swap the leads: nothing should light and no current should flow.
-3. Fit it on a Pi 4B and plug in J4 and J6. They should clear the USB jacks by about 3.5 mm.
-4. Check the terminal block's height and pin position against the board before ordering a batch.
+2. Before connecting a Pi, feed 5 V from a current-limited supply: the PWR LED lights. Then reverse the supply (use a test lead, not a finished harness): nothing should light and no current should flow.
+3. Fit it on a Pi 4B and plug everything in. J4 and J6 should clear the USB jacks by about 3.5 mm. The plugs along the bottom edge are 0.4 mm apart, so check they go in side by side.
+4. Check J9's fit: pins in the holes, plug latching, and room in the enclosure.
 5. Run `i2cdetect -y 1`: the on-board RTC shows at 51, and a DS3231 at 68 (or UU once the driver has it).
-6. Do the RTC setup (options 1 and 2) and the 10-minute power-off test. Then leave it off for 5 days and check the drift.
-7. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
-8. With a PWM fan on J5, check that it changes speed and runs quietly. The test commands are in [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
+6. With both readers running from J7 and J8, measure the voltage at header pins 2 and 6. It should stay above 4.8 V. Feel J9 and Q3 after 10 minutes: warm is fine, too hot to touch isn't.
+7. Do the RTC setup (options 1 and 2) and the 10-minute power-off test. Then leave it off for 5 days and check the drift.
+8. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
+9. With a PWM fan on J5, check that it changes speed and runs quietly. The test commands are in [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
 
 ## Ordering at OSH Park
 
-Upload `PikaReader4Pi_HAT_v3.1_gerbers.zip`. The board is about 5.69 sq in: a prototype set of 3 is about $28, and 20 boards on the medium run about $114.
+Upload `PikaReader4Pi_HAT_v3.2_gerbers.zip`. The board is about 5.69 sq in: a prototype set of 3 is about $28, and 20 boards on the medium run about $114.
 
 ## Design rules used
 
 - Signals 0.30 mm; 3.3 V and VBAT 0.4 mm. Clearance at least 0.20 mm (OSH Park minimum 0.152 mm). Vias 0.8/0.4 mm, tented.
 - Bottom layer is a solid ground plane with 0.30 mm clearance.
-- Antenna line: 50 Ω coplanar, 0.95 mm wide (0.8 mm at the module) with ground 0.20 to 0.23 mm away on both sides, 15 mm long including its parts. Other nets keep 0.8 mm or more away on both layers.
+- Antenna line: 50 Ω coplanar, 0.95 mm wide (0.8 mm at the module) with ground 0.20 to 0.23 mm away on both sides, 15 mm long including its parts. Other nets keep 0.8 mm or more away on both layers, and the fan and reader tracks stay out of the whole antenna area.
 - Quectel suggests 3 mm between the GPS module and other parts. The closest here are C2, C3 and C9, about 2.1 mm away, because they filter its supply.
-- Finished drills: 0.4, 1.0, 1.1 (J9), 1.3 (J10) and 2.75 mm (mounting holes, unplated).
+- 5 V copper: 2.9 mm from J9 to Q3, 3.4 mm on to the reader bus, 6.8 mm for the bus itself, 2.6 to 2.8 mm up to the Pi.
+- Finished drills: 0.4, 1.0, 1.7 (J9) and 2.75 mm (mounting holes, unplated).

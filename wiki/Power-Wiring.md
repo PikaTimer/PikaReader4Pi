@@ -20,10 +20,24 @@ The diagram's source is `images/power-wiring.svg` in this wiki. It is plain SVG,
 * Where the Pi's 5v goes in depends on how you make the GPIO connections (see [GPIO Wiring](GPIO-Wiring)):
   * **Directly or with the Pi-EzConnect HAT**: GPIO pin #2 (5v) and pin #6 (GND), as above.
   * **Adafruit Ultimate GPS hat**: you can instead connect the 5v supply to the 5v and GND rails along the edge of the GPS hat board.
-  * **Custom PikaReader4Pi HAT**: connect the 5v supply to the HAT's **J9** screw terminal (5V on the left, GND on the right, 20-26 AWG wire). For more than about 3 A (15 W) on the 5v side, solder 18 AWG wires to the **J10** pads instead. The HAT has no fuse, so put one in the supply lead.
-* Feeding 5v into the GPIO header bypasses the Pi's USB-C input protection, and there is no reverse-polarity protection. Use a good quality regulated converter, check the polarity before you power up, and **don't plug in USB-C power at the same time**.
+  * **Custom PikaReader4Pi HAT**: connect the 5v supply to the HAT's **J9** plug. See [Custom HAT power plug (J9)](#custom-hat-power-plug-j9).
+* Feeding 5v into the GPIO header bypasses the Pi's USB-C input protection, and there is no reverse-polarity protection (the custom HAT adds its own). Use a good quality regulated converter, check the polarity before you power up, and **don't plug in USB-C power at the same time**.
+
+## Custom HAT power plug (J9)
+J9 on the [custom PikaReader4Pi HAT](GPIO-Wiring#option-c-custom-pikareader4pi-hat) is a 2-pin JST-VH connector on the left edge of the board, rated for 10 A. It is bigger than the JST-XH connectors used for everything else, and needs its own plug and contacts:
+
+| Part | Number |
+|---|---|
+| Plug housing | JST VHR-2N |
+| Contacts (2) | JST SVH-41T-P1.1 (for 20-16 AWG wire) |
+| Wire | 16 AWG with insulation 1.7-3.0 mm across, as short as practical |
+
+* **Polarity**: with the board seen from above and its GPIO header at the top, the **upper pin is +5V** and the lower pin is GND. Check it with a meter before you plug it in for the first time.
+* **Fuse**: the HAT has no fuse, so put one of 10 A or less in the +5v lead.
+* **Voltage**: use a 5.1-5.2V supply if you can, because a little is lost in the plug and the wires. **Never connect 12V**: a 12V lead with the same plug fits, and will damage the HAT and the Pi. Label the lead.
+* **Load**: the Pi needs up to 3 A. Readers powered from J7 or J8 add up to about 2 A each. A reader on PoE doesn't use this supply.
 
 ## Fan
-The fan's power always comes straight from the 5v converter, as above. PikaReader4Pi does not control the fan.
+The fan's power comes straight from the 5v converter, as above, or from J5 if you use the custom HAT. PikaReader4Pi does not control the fan.
 * **Always-on fan (2 or 3 wires)**: connect + and - to the 5v supply. The fan runs whenever the unit is on.
-* **PWM fan (4 wires)**: connect + and - to the 5v supply. Connect the fan's PWM (control) wire to the Pi's pin 12 (GPIO 18), as described in [GPIO Wiring](GPIO-Wiring). The Pi then sets the fan speed by temperature through a device tree overlay (see the cooling section of [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)). Leave the fan's tachometer wire unconnected.
+* **PWM fan (4 wires)**: connect + and - to the 5v supply. Connect the fan's PWM (control) wire to the Pi's pin 12 (GPIO 18), as described in [GPIO Wiring](GPIO-Wiring). On the custom HAT, all three wires go to J5. The Pi then sets the fan speed by temperature through a device tree overlay (see the cooling section of [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)). Leave the fan's tachometer wire unconnected.

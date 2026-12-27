@@ -1012,7 +1012,7 @@ iv_gps() {
     prev=$(gps_model)
     ask_choice label "Which GPS is it?" "$(gps_label)" \
         "$GPS_LABEL_ADAFRUIT|the Adafruit Ultimate GPS HAT, or another PA1616D-type GPS at 9600 baud" \
-        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT v3.x"
+        "$GPS_LABEL_LC76G|the on-board GPS of the PikaReader4Pi HAT"
     if [[ $label == "$GPS_LABEL_LC76G" ]]; then A_GPS_MODEL=lc76g; else A_GPS_MODEL=adafruit; fi
     if [[ $A_GPS_MODEL != "$prev" ]]; then
         A_GPS_OFFSET=''
@@ -1038,7 +1038,7 @@ iv_time() {
     if [[ $A_GPS == y ]]; then iv_gps; fi
     local rtc_default=ds3231
     if [[ $A_GPS == y && $(gps_model) == lc76g ]]; then rtc_default=rv3032; fi
-    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC)" "rv3032|RV-3032 RTC (on the PikaReader4Pi HAT v3.1)")
+    local -a opts=("ds3231|DS3231 RTC (Adafruit PiRTC)" "rv3032|RV-3032 RTC (on the PikaReader4Pi HAT)")
     if (( PI_GEN == 5 )); then opts+=("pi5|the Pi 5's built-in RTC, with its backup battery fitted"); fi
     opts+=("none|no battery-backed clock")
     ask_choice A_RTC "Real-time clock" "${A_RTC:-$rtc_default}" "${opts[@]}"
@@ -2050,7 +2050,7 @@ b_check_rtc() {
     fi
     if [[ $found == n ]]; then
         if [[ $A_RTC == ds3231 ]] && ! i2c_present 68 && i2c_present 51; then
-            note "There is an RTC at I2C address 0x51: probably the HAT v3.1's RV-3032. Run setup again and pick rv3032."
+            note "There is an RTC at I2C address 0x51: probably the PikaReader4Pi HAT's RV-3032. Run setup again and pick rv3032."
         elif [[ $A_RTC == rv3032 ]] && ! i2c_present 51 && i2c_present 68; then
             note "There is an RTC at I2C address 0x68: probably a DS3231. Run setup again and pick ds3231."
         elif [[ $A_RTC != pi5 ]] && ! i2c_present "$(rtc_addr)"; then
