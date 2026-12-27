@@ -171,7 +171,7 @@ Option 3 still has the 5 V protection, the power LED and the small parts the con
 | INA237 voltmeter | J3 | `dtparam=i2c_arm=on` |
 | Start button + Reading LED | J4, R1, R14 | `gpio=21=ip,pu` |
 | Trigger button | J6, R15 | `gpio=20=ip,pu` |
-| PWM fan | J5, R2 | `dtoverlay=pwm-gpio-fan,fan_gpio=18` |
+| PWM fan | J5, R2 | `dtoverlay=pwm-fan` |
 | Buzzer | J11 | — |
 | UART reader 1 | J8, R12; R4 if EN is used | `dtoverlay=uart4` |
 | UART reader 2 | J7, R13; R5 if EN is used | `dtoverlay=uart5` |
@@ -225,8 +225,8 @@ dtoverlay=i2c-rtc,rv3032
 dtoverlay=uart4
 # GPIO12/13 -> ttyAMA5 (J7)
 dtoverlay=uart5
-# PWM fan on GPIO18, speed set from the CPU temperature
-dtoverlay=pwm-gpio-fan,fan_gpio=18
+# PWM fan on GPIO18, speed set from the CPU temperature (kernel 6.18.50 or later)
+dtoverlay=pwm-fan
 # Optional: button pull-ups from power-on (PikaReader4Pi turns them on when it starts)
 gpio=20,21=ip,pu
 ```
@@ -234,8 +234,8 @@ gpio=20,21=ip,pu
 - The on-board GPS sends NMEA at **115200 baud** on `/dev/serial0` (`/dev/ttyAMA0`). gpsd detects this by itself. Change any code that opens the port at 9600.
 - To reset the on-board GPS (recovery only, not needed at boot), pull GPIO7 low for at least 100 ms, then release it: `pinctrl set 7 op dl; sleep 0.2; pinctrl set 7 ip pn`. The module has its own pull-up to 1.8 V. The pin accepts up to 3.6 V, so the Pi's weak pull-up at power-on is safe.
 - `disable-bt` turns off Bluetooth.
-- `pwm-gpio-fan` needs Raspberry Pi OS Bookworm with kernel 6.6.62 or later. The kernel sets the fan speed, so don't also run a fan script on GPIO18. By default the fan starts at 55 °C (about 45 %) and steps up at 60, 67.5 and 75 °C (100 %). To start sooner, add for example `,fan_temp0=50000`.
-- **Check the fan on the first board:** the overlay pulses at 50 Hz, while Noctua specifies about 25 kHz for its PWM fans. Make sure the fan really changes speed and doesn't tick.
+- `pwm-fan` drives GPIO18 at 25 kHz with the Pi's PWM hardware, which is what Noctua specifies for its PWM fans. It needs kernel 6.18.50 or later. Use it instead of `pwm-gpio-fan`, which pulses at only 50 Hz (the designer's notes in the zips still name that one). On a Pi 5 it needs a small change: see [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
+- The kernel sets the fan speed, so don't also run a fan script on GPIO18. By default the fan starts at 50 °C (29 %) and steps up at 60, 67.5 and 75 °C (98 %). To change that, add for example `,fan_temp0=55000`.
 
 ## RTC setup, once per board
 
@@ -393,7 +393,7 @@ Made for **stencil and hot plate**. All SMT parts are on top and the bottom is f
 5. Run `i2cdetect -y 1`: the on-board RTC shows at 51, and a DS3231 at 68 (or UU once the driver has it).
 6. Do the RTC setup (options 1 and 2) and the 10-minute power-off test. Then leave it off for 5 days and check the drift.
 7. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
-8. With a PWM fan on J5, check that it changes speed and doesn't tick (see **Raspberry Pi OS config**).
+8. With a PWM fan on J5, check that it changes speed and runs quietly. The test commands are in [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
 
 ## Ordering at OSH Park
 

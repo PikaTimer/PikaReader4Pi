@@ -193,16 +193,42 @@ Don't add `backup-switchover-mode=3` to the overlay line: on this chip it turns 
 The fan is powered from the 5 V converter (see [Power Wiring](Power-Wiring)). PikaReader4Pi does not control it.
 
 * **Always-on fan**: nothing to configure.
-* **PWM fan** (4-wire fan with its PWM control wire on pin 12 / GPIO 18): add this line to `/boot/firmware/config.txt` and reboot:
-  ```
-  dtoverlay=pwm-gpio-fan,fan_gpio=18
-  ```
-  The kernel then sets the fan speed from the CPU temperature. By default the fan starts at 45% at 55 °C, and steps up to 60% at 60 °C, 80% at 67.5 °C and 100% at 75 °C. To change the steps, add `fan_temp0` to `fan_temp3` (in millidegrees, e.g. `fan_temp0=50000`) and `fan_temp0_speed` to `fan_temp3_speed` (0-255) to the same line. To see every parameter:
-  ```
-  grep -A 40 'pwm-gpio-fan' /boot/firmware/overlays/README
-  ```
-  Check that your fan really changes speed and doesn't tick. The overlay pulses the control wire at 50 Hz, while 4-wire fans usually expect about 25 kHz. If yours doesn't work well with it, leave its PWM wire unconnected and remove the line: most 4-wire fans then run at full speed.
-* On a **Raspberry Pi 5** you can instead use the Pi's own 4-pin fan connector, which the firmware controls automatically.
+* **PWM fan on the Raspberry Pi 5's own fan connector**: nothing to configure. The firmware controls it automatically.
+* **PWM fan on pin 12** (4-wire fan with its PWM control wire on GPIO 18): the kernel sets the fan speed from the CPU temperature, once you add an overlay as described below. `setup.sh` does this for you.
+
+## PWM fan on pin 12
+4-wire fans expect a control signal of about 25 kHz. The `pwm-fan` overlay does that with the Pi's PWM hardware. It comes with kernel 6.18.50 and later, so bring the Pi up to date first (`sudo apt full-upgrade`, then reboot).
+
+**Raspberry Pi 4:** add this line to `/boot/firmware/config.txt` and reboot:
+```
+dtoverlay=pwm-fan
+```
+
+**Raspberry Pi 5:** GPIO 18 is on a different PWM channel, which the overlay has no setting for. Make a copy of the overlay with the channel changed from 0 to 2:
+```
+sudo apt install device-tree-compiler
+cd /boot/firmware/overlays
+sudo cp pwm-fan.dtbo pikareader-fan-pi5.dtbo
+sudo fdtput -t x pikareader-fan-pi5.dtbo /fragment@2/__overlay__/pwm-fan pwms ffffffff 2 9c40 0
+```
+Then add this line to `/boot/firmware/config.txt` instead, and reboot. Don't add a `fan_gpio_` setting to it, because that changes the channel back.
+```
+dtoverlay=pikareader-fan-pi5
+```
+
+**Fan speeds:** by default the fan runs at 29% from 50 °C, 49% from 60 °C, 69% from 67.5 °C and 98% from 75 °C. To change the steps, add `fan_temp0` to `fan_temp3` (in millidegrees) and `fan_temp0_speed` to `fan_temp3_speed` (0-255) to the same line, e.g. `dtoverlay=pwm-fan,fan_temp0=55000,fan_temp0_speed=115`. If your fan doesn't start at the lowest step, raise `fan_temp0_speed`. To see every setting:
+```
+grep -A 45 'Name:   pwm-fan' /boot/firmware/overlays/README
+```
+
+**To test the fan**, run it at full speed and then slowly. Reboot afterwards, so the kernel is back in control:
+```
+FAN=$(dirname $(grep -lx pwmfan /sys/class/hwmon/hwmon*/name))
+echo 255 | sudo tee $FAN/pwm1
+echo 75 | sudo tee $FAN/pwm1
+```
+
+**Older kernels** (no `/boot/firmware/overlays/pwm-fan.dtbo`): `dtoverlay=pwm-gpio-fan,fan_gpio=18` works on both models, but its 50 Hz signal can make a fan noisy or hard to control. If `setup.sh` had to use it, upgrade the Pi, run setup again and pick "update": it switches to the 25 kHz overlay.
 
 # Networking
 

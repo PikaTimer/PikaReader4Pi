@@ -83,6 +83,8 @@ OUR_MARK="Written by PikaReader4Pi setup.sh"
 MARK_BEGIN="# >>> PikaReader4Pi setup (managed by setup.sh: this block is replaced on every run)"
 MARK_END="# <<< PikaReader4Pi setup"
 READER_ROUTE_METRIC=50
+FAN_SOFT=pwm-gpio-fan,fan_gpio=18             # the fallback overlay for a PWM fan (see fan_overlay)
+FAN_PI5=pikareader-fan-pi5                    # our Pi 5 copy of the pwm-fan overlay (see a_fan_pi5_overlay)
 
 DRY_RUN=n
 REBOOT_NEEDED=n
@@ -1005,10 +1007,27 @@ iv_time() {
 
 iv_fan() {
     section "Fan"
-    local -a opts=("pwm|4-wire PWM fan, control wire on pin 12 (GPIO 18); the kernel sets its speed")
-    if (( PI_GEN == 5 )); then opts+=("pi5|a fan on the Pi 5's own fan connector (nothing to set up)"); fi
-    opts+=("none|an always-on fan, or no fan")
-    ask_choice A_FAN "Which fan is fitted?" "${A_FAN:-none}" "${opts[@]}"
+    local none="none|an always-on fan, or no fan"
+    if (( PI_GEN == 5 )); then
+        local fan_default=none
+        # The firmware turns this on when it finds a fan on the Pi 5's own connector
+        if grep -qs okay /proc/device-tree/cooling_fan/status; then fan_default=pi5; fi
+        ask_choice A_FAN "Where is the fan connected?" "${A_FAN:-$fan_default}" \
+            "pi5|a PWM fan on the Pi 5's own 4-pin fan connector (nothing to set up)" \
+            "pwm|a 4-wire PWM fan with its control wire on pin 12 (GPIO 18), such as the HAT's J5 connector" \
+            "$none"
+    else
+        ask_choice A_FAN "Which fan is fitted?" "${A_FAN:-none}" \
+            "pwm|4-wire PWM fan, control wire on pin 12 (GPIO 18); the kernel sets its speed" "$none"
+    fi
+}
+
+# The overlay for a PWM fan on GPIO 18. 4-wire fans expect about 25 kHz. pwm-fan does that with the
+# hardware PWM, but only kernels from 6.18.50 have it. pwm-gpio-fan does it in software, at 50 Hz.
+fan_overlay() {
+    if [[ ! -f ${CONFIG_TXT%/*}/overlays/pwm-fan.dtbo ]]; then echo "$FAN_SOFT"
+    elif (( PI_GEN == 5 )); then echo "$FAN_PI5"
+    else echo pwm-fan; fi
 }
 
 show_nics() {
@@ -1489,7 +1508,12 @@ synopsis() {
         none)   bullet "No RTC" ;;
     esac
     case $A_FAN in
-        pwm) bullet "dtoverlay=pwm-gpio-fan,fan_gpio=18 (PWM fan on pin 12)" ;;
+        pwm)
+            case $(fan_overlay) in
+                "$FAN_SOFT") bullet "dtoverlay=$FAN_SOFT (PWM fan on pin 12, at 50 Hz: this kernel is too old for 25 kHz)" ;;
+                "$FAN_PI5")  bullet "dtoverlay=$FAN_PI5 (PWM fan on pin 12, at 25 kHz): a copy of the pwm-fan overlay, changed for the Pi 5" ;;
+                *)           bullet "dtoverlay=pwm-fan (PWM fan on pin 12, at 25 kHz)" ;;
+            esac ;;
         pi5) bullet "Fan on the Pi 5 fan connector (no setup)" ;;
     esac
 
@@ -1635,6 +1659,42 @@ EOF2
     fi
 }
 
+# Make the Pi 5's fan overlay. pwm-fan always drives PWM channel 0, but on a Pi 5 GPIO 18 is channel 2,
+# and the overlay has no parameter for that. So copy it and change the number (pwms = chip, channel,
+# period in ns, flags). Kernel upgrades leave the copy alone, because of its own name.
+a_fan_pi5_overlay() {
+    local dir=${CONFIG_TXT%/*}/overlays node=/fragment@2/__overlay__/pwm-fan tmp ok=n
+    if ! command -v fdtput >/dev/null; then
+        apt-get install -y --no-install-recommends device-tree-compiler || true
+    fi
+    tmp=$(mktemp)
+    if cp "$dir/pwm-fan.dtbo" "$tmp" &&
+       [[ $(fdtget -t x "$tmp" "$node" pwms 2>/dev/null) == "ffffffff 0 9c40 0" ]] &&
+       fdtput -t x "$tmp" "$node" pwms ffffffff 2 9c40 0 &&
+       [[ $(fdtget -t x "$tmp" "$node" pwms 2>/dev/null) == "ffffffff 2 9c40 0" ]] &&
+       cp "$tmp" "$dir/$FAN_PI5.dtbo"; then
+        ok=y
+    else
+        rm -f "$dir/$FAN_PI5.dtbo"
+        warn "Couldn't make the Pi 5's 25 kHz fan overlay from $dir/pwm-fan.dtbo."
+    fi
+    rm -f "$tmp"
+    [[ $ok == y ]]
+}
+
+# Set FAN_OVERLAY to the overlay for a PWM fan on GPIO 18, and make it first if it's ours
+a_fan_overlay() {
+    FAN_OVERLAY=$(fan_overlay)
+    if [[ $FAN_OVERLAY == "$FAN_SOFT" ]]; then
+        warn "This kernel ($(uname -r)) doesn't have the 25 kHz fan overlay (it came with 6.18.50)."
+        note "The PWM fan is controlled at 50 Hz, which can be noisy. To change that later, run"
+        note "'sudo apt update && sudo apt full-upgrade', reboot, run setup again and pick 'update'."
+    elif [[ $FAN_OVERLAY == "$FAN_PI5" ]] && ! a_fan_pi5_overlay; then
+        note "The PWM fan is controlled at 50 Hz instead, which can be noisy."
+        FAN_OVERLAY=$FAN_SOFT
+    fi
+}
+
 a_boot_config() {
     backup_file "$CONFIG_TXT" "$CMDLINE_TXT"
     info "Turning on I2C"
@@ -1662,7 +1722,8 @@ a_boot_config() {
         fi
     fi
     if [[ $A_FAN == pwm ]]; then
-        lines+=("# PWM fan, control wire on GPIO 18 (pin 12)" "dtoverlay=pwm-gpio-fan,fan_gpio=18")
+        a_fan_overlay
+        lines+=("# PWM fan, control wire on GPIO 18 (pin 12)" "dtoverlay=$FAN_OVERLAY")
     fi
     info "Updating the PikaReader4Pi block in $CONFIG_TXT"
     config_txt_block "${lines[@]}"
@@ -1892,8 +1953,18 @@ b_check_hardware() {
     else
         warn "The I2C bus (/dev/i2c-1) isn't there. Check 'dtparam=i2c_arm=on' in $CONFIG_TXT and reboot."
     fi
+    b_check_fan
     b_check_rtc
     b_check_gps
+}
+
+b_check_fan() {
+    if [[ $A_FAN != pwm ]]; then return 0; fi
+    if grep -qsx pwmfan /sys/class/hwmon/hwmon*/name; then
+        info "PWM fan: the kernel is controlling it on GPIO 18"
+    else
+        warn "The kernel's fan control didn't start. Check the dtoverlay line for the fan in $CONFIG_TXT."
+    fi
 }
 
 # The RV-3032 ships with battery switchover off, so it loses the time whenever the power goes off.
@@ -2525,6 +2596,22 @@ finish() {
 ########################################################################################
 # Update an existing install
 
+# Move a unit set up with the 50 Hz fan overlay to the 25 kHz one, once its kernel has it. Only the exact
+# line that setup.sh writes is replaced, so a line edited by hand (e.g. with fan_temp0=) is kept.
+u_fan_overlay() {
+    if ! grep -qsxF "dtoverlay=$FAN_SOFT" "$CONFIG_TXT"; then return 0; fi
+    a_fan_overlay
+    if [[ $FAN_OVERLAY == "$FAN_SOFT" ]]; then return 0; fi
+    info "Switching the PWM fan from 50 Hz to 25 kHz control"
+    backup_file "$CONFIG_TXT"
+    local tmp
+    tmp=$(mktemp)
+    sed "s/^dtoverlay=$FAN_SOFT\$/dtoverlay=$FAN_OVERLAY/" "$CONFIG_TXT" >"$tmp"
+    cat "$tmp" >"$CONFIG_TXT"   # cat, not mv: keeps the file on the FAT boot partition as it is
+    rm -f "$tmp"
+    note "The fan changes over at the next reboot. There is no need to reboot now."
+}
+
 do_update() {
     section "Updating the software"
     detect_system
@@ -2542,6 +2629,7 @@ do_update() {
     if [[ $(boot_files_sum) != "$before" ]]; then
         note "The service's memory cap starts to work at the next reboot. There is no need to reboot now."
     fi
+    u_fan_overlay
     b_install_app
     b_install_jar
     b_write_launcher
