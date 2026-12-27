@@ -33,9 +33,9 @@ There is no build system, test suite, linter config, or requirements file.
 - `tools/battery_curve_from_log.py`: turns a `Battery.log_file` run-down log into a `custom_curve` and a measured `capacity`. It is run by hand, not by the app.
 - `setup.sh`: the guided installer for a stock Raspberry Pi OS Trixie Pi (see "Installer" below).
 - `wiki/`: the source of the GitHub wiki. `.github/workflows/publish-wiki.yml` mirrors it to the wiki on every push to `main` (or by hand, with a dry-run option), so a page missing from `wiki/` is deleted from the wiki and web-editor edits are overwritten. The action is pinned by SHA to github-wiki-action v5.0.6; never use v5.0.5 (it could wipe the wiki).
-- `assets/`: the custom HAT's design files (v3.1, not built yet). `assets/README.md` is the only full HAT document; the wiki's GPIO Wiring page summarises it. The wiki keeps its own copies of the two board renders in `wiki/images/`, so update both when the design changes.
+- `assets/`: the custom HAT's design files (v3.2, not built yet; no earlier version was ever built, so don't document any). `assets/README.md` is the only full HAT document; the wiki's GPIO Wiring page summarises it. The wiki keeps its own copies of the two board renders in `wiki/images/`, so update both when the design changes.
   - The bare board has three build options, each with its own folder in the assembly package zip: 1 `full` (GPS and RTC on the board), 2 `with-Adafruit-GPS-HAT` (RTC on the board) and 3 `connectors-only`. In the docs they are "build option 1/2/3", so they aren't confused with the GPIO Wiring page's Options A/B/C. In `setup.sh` they are `lc76g` + `rv3032`, `adafruit` + `rv3032` and `adafruit` + `ds3231`; it has no build option question.
-  - `assets/README.md` started as the designer's generated `README.md` (in the KiCad zip; also delivered as "design notes"), but it differs on purpose: the chrony, gpsd and udev settings match `setup.sh`, and `config.txt` comments are on their own lines. For a new design drop, diff the generated README in the old and new KiCad zips and merge those changes; never copy it over. Check that the assembly package zip was updated too.
+  - `assets/README.md` started as the designer's generated `README.md` (in the KiCad zip; also delivered as "design notes"), but it differs on purpose: the chrony, gpsd, udev and fan overlay settings match `setup.sh`, and `config.txt` comments are on their own lines. For a new design drop, diff the generated README in the old and new KiCad zips (the old one is in git history) and merge those changes, without its version history; never copy it over. Check that the assembly package zip was updated too.
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -160,13 +160,18 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
   4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
   5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
-- GPS (`iv_gps`): `A_GPS_MODEL` is `adafruit` (shown as "Adafruit / PA1616D", 9600 baud) or `lc76g` ("Quectel LC76G", the HAT v3.x's on-board GPS, 115200 baud). Read it with `gps_model` / `gps_offset`, because answers saved by older versions don't have it.
+- GPS (`iv_gps`): `A_GPS_MODEL` is `adafruit` (shown as "Adafruit / PA1616D", 9600 baud) or `lc76g` ("Quectel LC76G", the HAT's on-board GPS, 115200 baud). Read it with `gps_model` / `gps_offset`, because answers saved by older versions don't have it.
   - `A_GPS_OFFSET` is chrony's NMEA offset, 0.200 or 0.100 by default. On a re-run `gps_current_offset` takes it from the chrony drop-in, so a hand-measured value is kept.
   - The LC76G's reset line is on GPIO 7. `gps_reset` uses it for recovery only: when `b_check_gps` hears nothing and the user picks "look again". Don't reset at boot (the GPS is already searching for satellites by then), and release the pin with `pn`, not `pu` (the module pulls it up to 1.8 V).
   - `b_write_gps_doc` writes `/opt/pikareader/doc/gps-offset.txt`, the steps for measuring the offset. The same steps are in the wiki (Prepping page) and `assets/README.md`: keep the three in step.
-- RTC: `A_RTC` is `ds3231` (Adafruit PiRTC, 0x68), `rv3032` (the HAT v3.1's on-board RTC, 0x51), `pi5` or `none`. For the first two it is also the `i2c-rtc` overlay parameter; `rtc_label` / `rtc_addr` give the name and address.
+- RTC: `A_RTC` is `ds3231` (Adafruit PiRTC, 0x68), `rv3032` (the HAT's on-board RTC, 0x51), `pi5` or `none`. For the first two it is also the `i2c-rtc` overlay parameter; `rtc_label` / `rtc_addr` give the name and address.
   - The RV-3032 ships with battery switchover off, so it loses the time at power-off. `rtc_enable_bsm` turns it on with `hwclock --param-set bsm=2` (2 = level switching), only if it isn't on already, because it is stored in the chip's EEPROM. Don't use the overlay's `backup-switchover-mode` or `trickle-*` parameters.
   - The manual steps are in the wiki (Prepping page) and `assets/README.md`: keep them in step.
+- Fan (`iv_fan`): `A_FAN` is `pwm` (4-wire fan with its PWM wire on GPIO 18), `pi5` (the Pi 5's own fan connector, nothing to set up) or `none`. `fan_overlay` picks the overlay for `pwm`; 4-wire fans expect about 25 kHz:
+  - Pi 4: the stock `pwm-fan` (hardware PWM, 25 kHz). Raspberry Pi OS has it from kernel 6.18.50, so check for the `.dtbo` file, not the OS version.
+  - Pi 5: `pikareader-fan-pi5`, a copy of `pwm-fan.dtbo` that `a_fan_pi5_overlay` patches with `fdtput`. The stock overlay drives PWM channel 0, but GPIO 18 is channel 2 on the RP1, and there is no parameter for it. Kernel upgrades leave the copy alone because of its own name.
+  - Fallback, if there is no `pwm-fan.dtbo` or the patch fails: `pwm-gpio-fan` (software PWM, 50 Hz). Don't patch that one to 25 kHz: it would take about 50,000 timer interrupts a second and disturb the PPS and clock timing.
+  - The manual steps are in the wiki (Prepping page): keep them in step.
 - PikaRelay (`iv_relay`): optional. It writes `[Remote]` in `PikaReader.toml`.
   - `relay_probe` checks the URL and the credentials with `GET /commands/{UnitID}` (read-only; 401 = secure mode or a bad key, 403 = not a `reader` key).
   - On a re-run the defaults come from the current `PikaReader.toml`, because PikaReader's Settings page can change them.
@@ -174,7 +179,12 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 - Memory: `b_write_launcher` uses the "Recommended JVM Settings" from PikaReader's README (`-XX:+UseCompactObjectHeaders` only on Java 25+, because Java 21 won't start with it). `README.md` and the wiki's Install-Configure-PikaReader page show the same launcher: keep them in step.
   - The unit has `MemoryMax=80%` as a backstop for java and the app together. Pi kernels boot with `cgroup_disable=memory`, so it only works with `cgroup_enable=memory` in `cmdline.txt` (`a_memory_cgroup`, also run by an update) and after a reboot.
   - `OOMPolicy=continue` keeps the service up when java is OOM-killed, so `pikareader_supervisor` can restart it. The default would stop the whole service.
-- Re-running on an installed unit offers "update" (code and jar only, plus `b_add_log_setting`, which adds the `[Logging]` file path to a config that has none) or "reconfigure". The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
+- Self-update (`run_latest_setup`, called by `main` right after `preflight`): `/opt/pikareader/bin/setup.sh` replaces itself with the latest `setup.sh` (from `setup_url`, or `PR4PI_SRC`) and restarts, so an update gets the setup steps added since the install. If the download fails, it warns and carries on with the installed copy.
+  - It doesn't act for any other copy (`curl | bash`, a checkout, the post-reboot stash), while a setup is in progress (the version that began it finishes it), or with `--dry-run`.
+  - Keep it before the log's `exec > >(tee ...)`, or a restart logs every line twice.
+  - `fetch_latest_setup` rejects a file whose last line doesn't start with `main `. Keep that last line, or installed units can't update to the new version.
+  - Units installed before v1.0.2 don't have this: they need the `curl` command once.
+- Re-running on an installed unit offers "update" or "reconfigure". An update changes the code and jar, plus `b_add_log_setting` (adds the `[Logging]` file path to a config that has none), `a_memory_cgroup`, and `u_fan_overlay` (replaces the exact 50 Hz fan line `setup.sh` used to write with the 25 kHz overlay; a line edited by hand is kept). The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
   - `config`, `db` and `logs` belong to the `pikareader` service user.
@@ -182,6 +192,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - The unit's `WorkingDirectory` and `LG_WD` are also `/run/pikareader`. lgpio creates its notification FIFOs (`.lgd-nfy*`) in `LG_WD` and opens them relative to the cwd, so both must point at a directory the service user can write. The root-owned app dir gives `xCreatePipe: Can't set permissions` and a crash on `import lgpio`.
 - Files it manages outside `/opt/pikareader`:
   - a marked block at the end of `config.txt`
+  - `overlays/pikareader-fan-pi5.dtbo` on the boot partition (Pi 5 with a `pwm` fan only)
   - `/etc/chrony/conf.d/pikareader.conf`
   - `/etc/default/gpsd`
   - `/etc/udev/rules.d/85-pikareader-rtc.rules` (hwclock `--hctosys` when the RTC module loads)
@@ -189,11 +200,12 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - the wifi dispatcher script
   - `/etc/cloud/cloud.cfg.d/99-pikareader.cfg`
 - Other NM connections on a managed port are set to `autoconnect no` (and backed up), never deleted. Files are backed up to `/opt/pikareader/backup/<timestamp>/` before they are edited.
-- Env overrides: `PR4PI_REPO`, `PR4PI_REF`, `PR4PI_SRC` (install from a local directory), `PIKAREADER_REPO`, `PIKAREADER_RELEASE`, `PIKAREADER_JAR`, `PIKA_SETUP_SKIP_PI_CHECK`.
+- Env overrides: `PR4PI_REPO`, `PR4PI_REF`, `PR4PI_SRC` (install from a local directory), `PR4PI_SETUP_URL`, `PIKAREADER_REPO`, `PIKAREADER_RELEASE`, `PIKAREADER_JAR`, `PIKA_SETUP_SKIP_PI_CHECK`.
 
 ## Known open work
 
 See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
+- Testing the 25 kHz fan overlays on hardware: `pwm-fan` on a Pi 4 and the patched copy on a Pi 5. So far they have only been applied to the shipped device trees with `fdtoverlay`.
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.
-- Testing HAT v3.1 on hardware once a board exists: the first-board checks in `assets/README.md`, the LC76G's NMEA offset (0.100 is an estimate), the GPS reset (`gps_reset`), and the RV-3032's battery switchover and drift (`rtc_enable_bsm`).
+- Testing the HAT (v3.2) on hardware once a board exists: the first-board checks in `assets/README.md`, the LC76G's NMEA offset (0.100 is an estimate), the GPS reset (`gps_reset`), and the RV-3032's battery switchover and drift (`rtc_enable_bsm`).

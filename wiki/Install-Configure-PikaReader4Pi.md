@@ -7,7 +7,7 @@ The automated installer (see [Prepping the Raspberry Pi](Prepping-the-Raspberry-
 * It writes the config to `/opt/pikareader/config/PikaReader4Pi.cfg`, using the `PIKAREADER4PI_CONFIG` environment variable.
 * It installs the `pikareader4pi` service, which runs as the `pikareader` user.
 
-The settings in section 3 apply the same way; only the config file's location differs. To update later, run `sudo bash /opt/pikareader/bin/setup.sh` and pick "update".
+The settings in section 3 apply the same way; only the config file's location differs. To update later, run `sudo bash /opt/pikareader/bin/setup.sh` and pick "update". If the unit was installed before v1.0.2, [use the `curl` command once](Prepping-the-Raspberry-PI#automated-install-recommended) instead.
 
 ## 1. Get the code
 Clone the repository into your home directory:

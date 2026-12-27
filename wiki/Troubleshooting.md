@@ -47,7 +47,7 @@ The NMEA `offset` in the chrony settings is too far from the real value, so chro
 ## The clock is wrong after the power has been off
 With no GPS or network, the time comes from the RTC. A second or two of drift after a few days off is normal. If it is out by much more:
 * Check the RTC with `sudo hwclock -r`, and check that its coin cell is fitted, + side up, and not flat.
-* **Custom HAT v3.1 with the on-board RTC** (build options 1 and 2): this RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
+* **Custom HAT with the on-board RTC** (build options 1 and 2): this RTC only keeps time without power once its battery backup has been turned on. Run `sudo hwclock --param-get bsm`. If it doesn't report `0x2`, follow [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032).
 * Leave the unit on for at least 15 minutes with a GPS fix or a network. chrony copies the time to the RTC about every 11 minutes.
 
 ## The buttons, LED or buzzer don't work

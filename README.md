@@ -20,7 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.
 It asks the setup questions, shows a summary, and only changes things once you confirm.
 It installs everything under `/opt/pikareader` and runs it as the `pikareader` user.
 If a reboot is needed part way through, it tells you how to continue.
-Run it again (`sudo bash /opt/pikareader/bin/setup.sh`) to update or reconfigure.
+Run it again (`sudo bash /opt/pikareader/bin/setup.sh`) to update or reconfigure. It gets the latest installer first.
+If the unit was installed before v1.0.2, use the `curl` command above once instead: older installers don't update themselves.
 
 To set it up by hand instead:
 * Setup Raspberry Pi (Raspberry Pi OS Trixie or newer)
