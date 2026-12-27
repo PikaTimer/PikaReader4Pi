@@ -17,7 +17,11 @@ The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC
 * writes both config files
 * enables the `pikareader4pi` service
 
-If it needs a reboot part way through, it tells you to run `sudo bash /root/pikareader-setup.sh` afterwards to finish. Run `sudo bash /opt/pikareader/bin/setup.sh` later to update the software or change the setup.
+If it needs a reboot part way through, it tells you to run `sudo bash /root/pikareader-setup.sh` afterwards to finish.
+
+To update the software or change the setup later, run `sudo bash /opt/pikareader/bin/setup.sh`. It gets the latest version of the installer first.
+
+**Units installed before v1.0.2:** the installer on these units doesn't update itself, so it misses newer setup steps. Run the `curl` command above once and pick "update". After that, use `sudo bash /opt/pikareader/bin/setup.sh` as usual.
 
 The rest of this page, and the next two, describe the same steps done by hand.
 

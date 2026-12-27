@@ -179,6 +179,11 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 - Memory: `b_write_launcher` uses the "Recommended JVM Settings" from PikaReader's README (`-XX:+UseCompactObjectHeaders` only on Java 25+, because Java 21 won't start with it). `README.md` and the wiki's Install-Configure-PikaReader page show the same launcher: keep them in step.
   - The unit has `MemoryMax=80%` as a backstop for java and the app together. Pi kernels boot with `cgroup_disable=memory`, so it only works with `cgroup_enable=memory` in `cmdline.txt` (`a_memory_cgroup`, also run by an update) and after a reboot.
   - `OOMPolicy=continue` keeps the service up when java is OOM-killed, so `pikareader_supervisor` can restart it. The default would stop the whole service.
+- Self-update (`run_latest_setup`, called by `main` right after `preflight`): `/opt/pikareader/bin/setup.sh` replaces itself with the latest `setup.sh` (from `setup_url`, or `PR4PI_SRC`) and restarts, so an update gets the setup steps added since the install. If the download fails, it warns and carries on with the installed copy.
+  - It doesn't act for any other copy (`curl | bash`, a checkout, the post-reboot stash), while a setup is in progress (the version that began it finishes it), or with `--dry-run`.
+  - Keep it before the log's `exec > >(tee ...)`, or a restart logs every line twice.
+  - `fetch_latest_setup` rejects a file whose last line doesn't start with `main `. Keep that last line, or installed units can't update to the new version.
+  - Units installed before v1.0.2 don't have this: they need the `curl` command once.
 - Re-running on an installed unit offers "update" or "reconfigure". An update changes the code and jar, plus `b_add_log_setting` (adds the `[Logging]` file path to a config that has none), `a_memory_cgroup`, and `u_fan_overlay` (replaces the exact 50 Hz fan line `setup.sh` used to write with the 25 kHz overlay; a line edited by hand is kept). The secret-free answers are kept in `/etc/pikareader/setup-answers.conf`; it is root-owned because root sources it.
 - Layout:
   - `/opt/pikareader/{app/PikaReader4Pi,lib,bin,doc}` belong to root.
@@ -195,7 +200,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - the wifi dispatcher script
   - `/etc/cloud/cloud.cfg.d/99-pikareader.cfg`
 - Other NM connections on a managed port are set to `autoconnect no` (and backed up), never deleted. Files are backed up to `/opt/pikareader/backup/<timestamp>/` before they are edited.
-- Env overrides: `PR4PI_REPO`, `PR4PI_REF`, `PR4PI_SRC` (install from a local directory), `PIKAREADER_REPO`, `PIKAREADER_RELEASE`, `PIKAREADER_JAR`, `PIKA_SETUP_SKIP_PI_CHECK`.
+- Env overrides: `PR4PI_REPO`, `PR4PI_REF`, `PR4PI_SRC` (install from a local directory), `PR4PI_SETUP_URL`, `PIKAREADER_REPO`, `PIKAREADER_RELEASE`, `PIKAREADER_JAR`, `PIKA_SETUP_SKIP_PI_CHECK`.
 
 ## Known open work
 

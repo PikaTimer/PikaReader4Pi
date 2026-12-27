@@ -30,13 +30,14 @@
 # If a reboot is needed part way through (I2C, serial port, overlays, journaling), the answers
 # are saved in /root and the script tells you to run  sudo bash /root/pikareader-setup.sh
 # after the reboot. Run it again later (sudo bash /opt/pikareader/bin/setup.sh) to update the
-# software or change the setup.
+# software or change the setup: that copy first replaces itself with the latest version.
 #
 # Environment overrides (put them after sudo, e.g. "... | sudo PR4PI_REF=v1.0 bash"):
 #   PR4PI_REPO          git URL of PikaReader4Pi   (default https://github.com/PikaTimer/PikaReader4Pi.git)
 #   PR4PI_REF           branch or tag to install    (default main)
 #   PR4PI_SRC           install PikaReader4Pi from this local directory instead of git (testing)
-#   PR4PI_SETUP_URL     where to download this script again for the post-reboot resume
+#   PR4PI_SETUP_URL     where to download this script (for the post-reboot resume, and to update the
+#                       installed copy; the default follows PR4PI_REPO and PR4PI_REF)
 #   PIKAREADER_REPO     GitHub owner/repo of PikaReader (default PikaTimer/PikaReader)
 #   PIKAREADER_RELEASE  release to offer first: "latest" or a tag (default latest)
 #   PIKAREADER_JAR      local path or URL of a PikaReader jar (skips the GitHub release lookup)
@@ -745,6 +746,51 @@ load_answers() {
 
 save_state() { save_answers "$STATE_FILE" y "$1"; }
 
+# Print the address to download this script from (nothing if PR4PI_REPO isn't on GitHub)
+setup_url() {
+    if [[ -n $PR4PI_SETUP_URL ]]; then
+        echo "$PR4PI_SETUP_URL"
+    elif [[ $PR4PI_REPO =~ ^https://github\.com/([^/]+)/([^/]+)$ ]]; then
+        echo "https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}/$PR4PI_REF/setup.sh"
+    fi
+}
+
+# Get the latest version of this script into file $1, and check that it's complete
+fetch_latest_setup() {
+    local url
+    if [[ -n $PR4PI_SRC ]]; then
+        cp "$PR4PI_SRC/setup.sh" "$1" || return 1
+    else
+        url=$(setup_url)
+        [[ -n $url ]] || return 1
+        curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o "$1" "$url" || return 1
+    fi
+    # The last line starts everything, so a file without it is cut short (or isn't this script)
+    [[ $(tail -n 1 "$1") == "main "* ]] && bash -n "$1" 2>/dev/null
+}
+
+# The installed copy (bin/setup.sh) would otherwise stay at the version that installed the unit, and an
+# update would miss the steps added since. So it replaces itself with the latest version and starts that.
+# Any other copy runs as it is, and so does a setup in progress: the version that began it finishes it.
+run_latest_setup() {
+    if [[ $DRY_RUN == y || -n ${PIKA_SETUP_RESTARTED:-} || -f $STATE_FILE ]]; then return 0; fi
+    if [[ ! ${BASH_SOURCE[0]:-} -ef $INSTALLED_SETUP ]]; then return 0; fi
+    local tmp
+    tmp=$(mktemp)
+    if ! fetch_latest_setup "$tmp"; then
+        warn "Couldn't get the latest version of this installer. Carrying on with the installed one."
+    elif ! cmp -s "$tmp" "$INSTALLED_SETUP"; then
+        if install -m 755 -o root -g root "$tmp" "$INSTALLED_SETUP.new" && mv -f "$INSTALLED_SETUP.new" "$INSTALLED_SETUP"; then
+            rm -f "$tmp"
+            info "Updated this installer to the latest version. Starting it again."
+            PIKA_SETUP_RESTARTED=1 exec bash "$INSTALLED_SETUP" "$@"
+        fi
+        rm -f "$INSTALLED_SETUP.new"
+        warn "Couldn't replace $INSTALLED_SETUP. Carrying on with the installed version."
+    fi
+    rm -f "$tmp"
+}
+
 # Keep a checked copy of this script, so the resume after a reboot doesn't need the curl command.
 fetch_self_copy() {
     local src=${BASH_SOURCE[0]:-} url
@@ -752,10 +798,7 @@ fetch_self_copy() {
     if [[ -n $src && -f $src && -r $src ]]; then
         cp "$src" "$STASH.new"
     else
-        url=$PR4PI_SETUP_URL
-        if [[ -z $url && $PR4PI_REPO =~ ^https://github\.com/([^/]+)/([^/]+)$ ]]; then
-            url="https://raw.githubusercontent.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}/$PR4PI_REF/setup.sh"
-        fi
+        url=$(setup_url)
         if [[ -z $url ]] || ! curl -fsSL --retry 2 -o "$STASH.new" "$url"; then
             rm -f "$STASH.new"
             warn "Couldn't keep a copy of the installer. If a reboot is needed, you'll have to run the curl command again afterwards."
@@ -2659,6 +2702,7 @@ main() {
     done
     setup_colors
     preflight
+    run_latest_setup "$@"   # before the log starts: a restart after that would log every line twice
     if [[ $DRY_RUN == n ]]; then
         touch "$LOG_FILE"
         chmod 600 "$LOG_FILE"
