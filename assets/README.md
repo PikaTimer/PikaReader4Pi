@@ -46,8 +46,8 @@ For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.
 | J3 | INA237 voltmeter | left | SDA (pin 3) | SCL (pin 5) | **+3.3V** | GND | — |
 | J4 | Start button + Reading LED | right, set back | pin 40 (GPIO21) via R14 | GND | pin 36 (GPIO16) via R1 | GND | — |
 | J6 | Trigger button | right, set back | pin 38 (GPIO20) via R15 | GND | — | — | — |
-| J8 | UART reader 1, ttyAMA4 | bottom | pin 21 (GPIO9, Pi RX) via R12 | pin 24 (GPIO8, Pi TX) | +5V | GND | EN: pin 29 (GPIO5) via R4 |
-| J7 | UART reader 2, ttyAMA5 | bottom | pin 33 (GPIO13, Pi RX) via R13 | pin 32 (GPIO12, Pi TX) | +5V | GND | EN: pin 31 (GPIO6) via R5 |
+| J8 | UART reader 1 (ttyAMA4 on a Pi 4, ttyAMA3 on a Pi 5) | bottom | pin 21 (GPIO9, Pi RX) via R12 | pin 24 (GPIO8, Pi TX) | +5V | GND | EN: pin 29 (GPIO5) via R4 |
+| J7 | UART reader 2 (ttyAMA5 on a Pi 4, ttyAMA4 on a Pi 5) | bottom | pin 33 (GPIO13, Pi RX) via R13 | pin 32 (GPIO12, Pi TX) | +5V | GND | EN: pin 31 (GPIO6) via R5 |
 | J5 | 5 V PWM fan | bottom | +5V | GND | PWM: pin 12 (GPIO18) via R2 | — | — |
 | J11 | Active piezo buzzer | bottom | pin 35 (GPIO19) | GND | — | — | — |
 | J9 | 5 V input, **JST VH** | left | **+5V** (upper) | GND (lower) | — | — | — |
@@ -55,7 +55,7 @@ For how the HAT fits into a complete unit, see the [GPIO Wiring](https://github.
 
 Left edge, top to bottom: J2, J3, J9. Bottom edge, left to right: J8, J7, J5, J11. All of them are JST XH except J9 (JST VH) and J12.
 
-J7 and J8 use the same pin order, so one harness fits either: the reader's **TX goes to pin 1** and its **RX to pin 2**.
+J7 and J8 use the same pin order, so one harness fits either: the reader's **TX goes to pin 1** and its **RX to pin 2**. **Leave pin 5 (EN) empty unless the table in [Reader harness notes](#reader-harness-notes-j7--j8) says to use it:** some readers put 5 V on their enable pin, and a Pi pin takes 3.3 V.
 
 On-board: GPS on pins 8/10 (UART0), PPS on pin 7 (GPIO4), GPS reset on pin 26 (GPIO7, active low). RTC at I2C address 0x51. 3.3 V comes from pin 17.
 
@@ -75,8 +75,8 @@ On-board: GPS on pins 8/10 (UART0), PPS on pin 7 (GPIO4), GPS reset on pin 26 (G
 | Contacts (2) | JST **SVH-41T-P1.1**, 20 to 16 AWG, insulation 1.7 to 3.0 mm |
 
 - **Wire it with 16 AWG for the full 10 A rating.** The upper pin is **+5 V**, the lower is GND. Check the polarity with a meter before the first plug-in.
-- **Load:** a Pi 4B at full load with one TSL 3417 on J7 or J8 draws about 5 A, with two about 7 A.
-- **Voltage drop at 7 A (calculated):** about 30 mV in the board's 5 V copper to the Pi and 7 mV in the ground plane, up to 32 mV in Q3, and up to 0.14 V in new VH contacts at JST's limit. Use a **5.1 to 5.2 V** supply and short leads.
+- **Load:** a Pi 4B at full load with one TSL 3417 on J7 or J8 draws about 5 A, with two about 7 A. Two Chafon CF-E714 at their maximum (2.5 A each) make that about 8 A.
+- **Voltage drop at 7 A (calculated):** about 30 mV in the board's 5 V copper to the Pi and 7 mV in the ground plane, up to 32 mV in Q3, and up to 0.14 V in new VH contacts at JST's limit. Use a **5.1 to 5.2 V** supply and short leads. Don't go higher: the CF-E714 and the ThingMagic M7e are specified for 5.25 V at most.
 - **Space:** the plug reaches about 13 mm past the left edge, plus the wire bend. The header's bare pins reach about 8 mm. The plug sits above the Pi's microSD end, about 13 mm above the Pi's board, so keep the wires clear of the card.
 - **The plug is keyed, but it doesn't stop a wrong voltage.** A 12 V supply on a VH plug fits, and would damage the board and the Pi. Label the harness.
 
@@ -111,35 +111,62 @@ Made for a **28 dB, 3–5 V active antenna with an SMA plug**, through a u.FL-to
 
 ## Reader harness notes (J7 / J8)
 
-Pin 5 (EN) is a plain 3.3 V GPIO output through a 1 kΩ resistor. The reader's driver can set it high or low. Or the harness can leave cavity 5 empty and handle the reader's enable pin itself, for example by tying it to the level that keeps the reader running. Use 5-pin XHP-5 housings on these two connectors.
+**Experimental.** None of this wiring has been tried with a real module yet. It comes from the makers' documents. PikaReader's drivers for these modules are experimental too: see [UART (Serial) Reader Modules](https://github.com/PikaTimer/PikaReader/blob/master/Gory%20Details.md#uart-serial-reader-modules) in its Gory Details.
 
-**What the EN line does at boot:** until something configures them, GPIO5 and GPIO6 are inputs with the Pi's weak **pull-up** (GPIO0–8 default high; GPIO9–27 default low). So EN sits weakly high from power-on until your driver takes over. To pin the level early in boot without a driver, add one of these to `config.txt`:
+Use 5-pin XHP-5 housings on these two connectors. **Most harnesses leave cavity 5 (EN) empty.** Pin 5 is a plain 3.3 V GPIO output through a 1 kΩ resistor. PikaReader and PikaReader4Pi never change it: only a `gpio=` line in `config.txt` does.
+
+| Reader | Its enable pin | EN (XH pin 5) | Do this |
+|---|---|---|---|
+| ThingMagic **M7e** Hecto, Mega and Tera (carrier boards) | RUN (pin 14): high or open = run. **Pulled up to its 5 V supply inside the module** | **Leave empty** | Leave the module's pin 14 open. Some documents call it "RUN/SHUTDOWN", but it isn't the M6e's SHUTDOWN: tying it to GND turns the module **off**. |
+| ThingMagic **M7e** Pico and Deka | Not checked: their guides haven't been read | **Leave empty** | Treat them like the other M7e modules, and check the pinout and the enable pin in the guide first. |
+| Chafon **CF-E714** | EN (pin 14): high or open = run. **Pulled up to 5 V inside the module** (10 kΩ) | **Leave empty** | Leave the module's pin 14 open. |
+| ThingMagic **M6e** (full size) | SHUTDOWN (pin 14): **low** = run | **Leave empty** | Tie the module's pin 14 to GND in the harness. Leave RESET (pin 15) open. |
+| ThingMagic **M6e Nano** | ENABLE: high or open = run | **Leave empty** | Leave ENABLE open. |
+| Chafon **MU914** | EN (pin 14): **high** = run, 3.3 V level | Wire it to pin 14 | Add the `gpio=` line below. **Never tie EN to +5 V**: Chafon gives its logic high as 2–3.3 V. NRST (pin 15) is an active-low reset. Chafon's page doesn't say whether it has a pull-up, so check before leaving it open. |
+| **TSL** 311x and 341x | ENABLE (pin 5): over 2 V = run. **Open or GND = off** | Empty, or wired to module pin 5 | **Always on (simplest):** tie module pin 5 to its +VDCIN pins (1–4) in the harness, and leave XH pin 5 empty. **Or** wire module pin 5 to XH pin 5 and add the `gpio=` line below. **Never both:** that feeds 5 V into the Pi pin. Full wiring is below. |
+
+**Before you plug a new harness into the board:** power the module through it from a separate 5 V supply, and measure every cavity that goes to the Pi. Pin 1 (the reader's TX, while idle) and pin 5, if it is wired, must read **3.3 V or less**.
+
+**Label every harness with its module.** The 15-pin ones look the same but aren't interchangeable: an M6e harness keeps an M7e or a CF-E714 switched off, and their harness leaves an M6e off.
+
+**Turning EN on at boot.** Only if XH pin 5 is wired, add the line for that connector to `config.txt`. `setup.sh` does it when you tell it that EN is wired:
 ```
-# drive both EN lines high at boot
-gpio=5,6=op,dh
-# or drive both EN lines low at boot
-gpio=5,6=op,dl
+# J8: EN high from boot
+gpio=5=op,dh
+# J7: EN high from boot
+gpio=6=op,dh
 ```
-From user space: `pinctrl set 5 op dh` / `pinctrl set 5 op dl` (or `gpioset` from libgpiod).
+Without it, GPIO5 and GPIO6 are inputs with the Pi's weak pull-up (GPIO0–8 default high; GPIO9–27 default low), which isn't guaranteed to turn a reader on. To switch a reader off and on by hand: `pinctrl set 5 op dl`, then `pinctrl set 5 op dh`.
 
-Some readers, the TSL 3417 among them, treat a floating enable as **off**, so the weak boot pull-up isn't guaranteed to turn them on. If the reader's enable is wired to XH pin 5 and the driver doesn't set the pin, drive that GPIO high at boot: `gpio=5=op,dh` for J8 or `gpio=6=op,dh` for J7.
+### 15-pin harness (M7e carrier boards, M6e, CF-E714, MU914)
 
-| Reader | Enable pin on the reader | Harness |
+These share one 1.25 mm, 15-pin layout, so one harness suits them all except for pin 14:
+
+| Module pin | Signal | Connect to |
 |---|---|---|
-| ThingMagic **M6e** (full-size, 15-pin) | SHUTDOWN: pull **low** to run | Either wire SHUTDOWN to EN and have the driver drive it **low** (the boot pull-up keeps the module shut down until then), or tie SHUTDOWN to GND in the harness and leave EN empty. Connect **both** of the module's 5 V and GND pins. Leave RESET open. Peak current is ~1.4–1.5 A at full RF power. |
-| ThingMagic **M6e-Nano** | ENABLE: high or unconnected = run | Wire to EN (driver drives low to power down), or leave open. Its UART is 3.3 V, which matches the Pi. |
-| ThingMagic **M7e-Hecto** | EN: can be left unconnected | Wire to EN (driver drives low to power down), or leave open. Check the M7e datasheet for EN polarity before driving it. |
-| TSL **3417** | ENABLE (module pin 5): active **high**. Above 2 V runs; GND or floating shuts it down (under 3.5 µA). Tolerant to 15 V, and a 3.3 V GPIO is enough to drive it | **Always on:** tie module pin 5 to its +VDCIN pins (1–4) in the harness and leave XH pin 5 empty. **Driver-controlled:** wire module pin 5 to XH pin 5 and drive the GPIO high to run. Don't do both, or 5 V feeds back into the Pi pin. Leaving the enable unconnected keeps the module **off**. Full wiring is below. |
-| Chafon **MU914** | EN (pin 14): active **high**, 3.3 V level | Wire EN to XH pin 5 and drive the GPIO high to run (`gpio=5=op,dh` for J8, `gpio=6=op,dh` for J7). **Don't tie EN to +5 V**: Chafon gives its logic high as 2–3.3 V. The UART is 3.3 V TTL at 115200 baud: module pin 10 (TXD) to XH pin 1, pin 9 (RXD) to XH pin 2. Power pins 3–4 take up to 5.5 V, so XH pin 3 (+5 V) is fine; GND is pins 1–2. The module has a 15-pin, 1.25 mm header. NRST (pin 15) is an active-low reset; Chafon's page doesn't say whether it has an internal pull-up, so check before leaving it open. |
+| 1, 2 | GND | XH pin 4 (GND), both |
+| 3, 4 | +5 V | XH pin 3 (+5 V), both |
+| 9 | Module RX | XH pin 2 (Pi TX) |
+| 10 | Module TX | XH pin 1 (Pi RX) |
+| 14 | Enable | See the table above |
+| 5–8, 11–13 | GPIO, or not connected | Leave unconnected |
+| 15 | Reset, or not connected | Leave unconnected |
+
+- **Connector on the M7e carrier boards:** Molex 53261-1571. It mates with housing **51021-1500** and crimps **63811-0300**, rated 1 A per contact. That is why both power pins and both ground pins must be connected.
+- **CF-E714:** 1.5 A typical, 2.5 A maximum. Its datasheet doesn't name the connector. If it is the same Molex family, 2.5 A is more than its two power contacts are rated for, so check with Chafon before running it at full power.
+- **M7e power:** about 3.1 W (Hecto), 5.75 W (Mega) and 7.2 W (Tera). A Tera can take up to 11 W with a badly matched antenna.
+- **M6e power:** about 1.4–1.5 A at full RF power.
+- **MU914:** takes up to 5.5 V, and talks at 115200 baud.
+- The M6e Nano has no such connector: it is soldered to a carrier or breakout board. See **UART logic levels** below before you use one.
 
 ### TSL 3417 harness wiring
 
-The module has an 18-pin, 0.5 mm FPC connector (Molex 503480-1800; TSL lists Molex 0151660183 or 0152660183 flex cables), so the harness needs an FPC breakout between the flex cable and the JST-XH plug.
+The 311x modules have the same pinout. The module has an 18-pin, 0.5 mm FPC connector (Molex 503480-1800; TSL lists Molex 0151660183 or 0152660183 flex cables), so the harness needs an FPC breakout between the flex cable and the JST-XH plug.
 
 | TSL module pin | Signal | Connect to |
 |---|---|---|
 | 1–4 | +VDCIN (5–15 V) | XH pin 3 (+5 V) |
-| 5 | ENABLE | Module pins 1–4 (always on), **or** XH pin 5 (driver-controlled) |
+| 5 | ENABLE | Module pins 1–4 (always on), **or** XH pin 5 with the `gpio=` line. Never both |
 | 8 | USART1_TX (from module) | XH pin 1 (Pi RX) |
 | 9 | USART1_RX (to module) | XH pin 2 (Pi TX) |
 | 14 | Internal use only | **GND**. TSL says this pin must be grounded |
@@ -151,9 +178,9 @@ The module has an 18-pin, 0.5 mm FPC connector (Molex 503480-1800; TSL lists Mol
 - The module draws up to 2.0 A from +VDCIN (the figure varies with supply voltage), so allow about 10 W per reader at 5 V. See **Power notes**.
 - The guide's absolute-maximum table numbers ENABLE as pin 4 and VDCIN as pins 1–3. Its pin table, colour coding and text all say VDCIN is 1–4 and ENABLE is 5, so pin 5 is almost certainly right, but confirm with TSL before building a batch of harnesses.
 
-**UART logic levels.** All five readers above have 3.3 V UARTs at the module pins, so J7/J8 connect to them directly; the Pi's RX pins must never see more than 3.3 V. Breakout boards can change that: SparkFun's M6e-Nano "Simultaneous RFID Reader" board shifts the UART up to its 5 V supply (TXB0104), so its TX would drive 5 V into the Pi. Use the bare module, or rework that board, for J7/J8. Before connecting any new reader or breakout, power it and measure its TX pin while idle: it must read 3.3 V or less.
+**UART logic levels.** The readers above have 3.3 V UARTs at the module pins, so J7/J8 connect to them directly; the Pi's RX pins must never see more than 3.3 V. Breakout boards can change that: SparkFun's M6e-Nano "Simultaneous RFID Reader" board shifts the UART up to its 5 V supply (TXB0104), so its TX would drive 5 V into the Pi. Use the bare module, or rework that board, for J7/J8. Before connecting any new reader or breakout, power it and measure its TX pin while idle: it must read 3.3 V or less.
 
-The board also puts 1 kΩ in series with both reader RX lines (R12, R13), so a reader that drives 5 V by mistake pushes only about 1 mA into the Pi. The 1 kΩ resistors protect the GPIOs from a mis-wired harness. They aren't level shifters: if a reader's enable pin is pulled up to 5 V internally, about 1 mA flows into the Pi pin's protection diode. That won't damage it quickly, but avoid it as a permanent arrangement.
+The board also puts 1 kΩ in series with both reader RX lines (R12, R13), so a reader that drives 5 V by mistake pushes only about 1 mA into the Pi. The 1 kΩ resistors protect the GPIOs from a mis-wired harness. They aren't level shifters: if a reader's enable pin is pulled up to 5 V internally, about 1 mA flows into the Pi pin's protection diode. That won't damage it quickly, but don't rely on it: leave EN empty for those readers (see the table above).
 
 ## Build options
 
@@ -176,8 +203,8 @@ Option 3 still has the 5 V protection, the power LED and the small parts the con
 | Trigger button | J6, R15 | `gpio=20=ip,pu` |
 | PWM fan | J5, R2 | `dtoverlay=pwm-fan` |
 | Buzzer | J11 | — |
-| UART reader 1 | J8, R12; R4 if EN is used | `dtoverlay=uart4` |
-| UART reader 2 | J7, R13; R5 if EN is used | `dtoverlay=uart5` |
+| UART reader 1 | J8, R12; R4 if EN is used | `dtoverlay=uart4` (Pi 5: `uart3-pi5`) |
+| UART reader 2 | J7, R13; R5 if EN is used | `dtoverlay=uart5` (Pi 5: `uart4-pi5`) |
 | Real-time clock | U4, C5, C10, R17, R18, BT1 + CR1225 | `dtoverlay=i2c-rtc,rv3032`, plus the one-time setup below |
 | GPS | U3, C2, C3, C6–C9, L1, R3, R8–R11, D1, D3, J12 | `disable-bt`, `pps-gpio`, serial console off |
 
@@ -203,7 +230,7 @@ Stock to watch: Digi-Key showed 306 LC76GABMD. If the SI4497DY is short, the SI4
 
 ## Raspberry Pi OS config
 
-**`setup.sh` does all of this except the reader UARTs (uart4 / uart5) and the optional button pull-ups.** Answer its GPS and real-time clock questions to match the build option:
+**`setup.sh` does all of this except the optional button pull-ups.** It turns on a reader UART when you tell it that a reader is on J8 or J7. Answer its GPS and real-time clock questions to match the build option:
 
 | Option | Which GPS is it? | Real-time clock |
 |---|---|---|
@@ -223,9 +250,9 @@ dtoverlay=disable-bt
 dtoverlay=pps-gpio,gpiopin=4
 # RV-3032 -> /dev/rtc0 (option 3: use the external RTC's chip name, e.g. ds3231)
 dtoverlay=i2c-rtc,rv3032
-# GPIO8/9 -> ttyAMA4 (J8)
+# Reader on J8: GPIO8/9 -> ttyAMA4 (Pi 5: dtoverlay=uart3-pi5 -> ttyAMA3)
 dtoverlay=uart4
-# GPIO12/13 -> ttyAMA5 (J7)
+# Reader on J7: GPIO12/13 -> ttyAMA5 (Pi 5: dtoverlay=uart4-pi5 -> ttyAMA4)
 dtoverlay=uart5
 # PWM fan on GPIO18, speed set from the CPU temperature (kernel 6.18.50 or later)
 dtoverlay=pwm-fan
@@ -236,6 +263,8 @@ gpio=20,21=ip,pu
 - The on-board GPS sends NMEA at **115200 baud** on `/dev/serial0` (`/dev/ttyAMA0`). gpsd detects this by itself. Change any code that opens the port at 9600.
 - To reset the on-board GPS (recovery only, not needed at boot), pull GPIO7 low for at least 100 ms, then release it: `pinctrl set 7 op dl; sleep 0.2; pinctrl set 7 ip pn`. The module has its own pull-up to 1.8 V. The pin accepts up to 3.6 V, so the Pi's weak pull-up at power-on is safe.
 - `disable-bt` turns off Bluetooth.
+- **Reader device names:** `/dev/ttyAMA4` is J8 on a Pi 4 but J7 on a Pi 5. The Pi 5 names come from the kernel's device tree and haven't been tried on a board.
+- **Keep SPI off** (it is off by default): `sudo raspi-config nonint do_spi 1`. J8 and the GPS reset use SPI0's pins.
 - `pwm-fan` drives GPIO18 at 25 kHz with the Pi's PWM hardware, which is what Noctua specifies for its PWM fans. It needs kernel 6.18.50 or later. Use it instead of `pwm-gpio-fan`, which pulses at only 50 Hz (the designer's notes in the zips still name that one). On a Pi 5 it needs a small change: see [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
 - The kernel sets the fan speed, so don't also run a fan script on GPIO18. By default the fan starts at 50 °C (29 %) and steps up at 60, 67.5 and 75 °C (98 %). To change that, add for example `,fan_temp0=55000`.
 
@@ -354,7 +383,10 @@ The GPS isn't on the cell, on purpose. It would cut the life to months, and afte
 - The board powers the Pi through header pins 2 and 4. **Don't also plug in USB-C.** Q3 blocks a reversed supply, but not current flowing back out of the board.
 - **There is no fuse on the board.** Fuse the supply lead at 10 A or less.
 - For J9's plug, wire size and voltage drop, see **Power input (J9)**.
-- A TSL 3417 can draw 2.0 A and a Pi 4B up to 3 A. For two TSLs use a 5 V supply of at least 35 W.
+- A TSL 3417 can draw 2.0 A and a Pi 4B up to 3 A. For two TSLs use a 5 V supply of at least 35 W, and for two CF-E714 (2.5 A each) at least 40 W.
+- **The M7e needs a clean supply:** 5 V ±5 %, with less than 25 mV of ripple (less than 11 mV below 100 kHz). ThingMagic gives these as the minimum to avoid damaging the module. Check the 5 V converter's datasheet, or measure it under load.
+- **Reader modules get hot.** Mount the CF-E714 with its heat sink face firmly against a metal plate, and give the others the cooling their guides ask for.
+- **Never transmit into an open antenna port.** ThingMagic warns that it can damage the module. Disable the ports you don't use in PikaReader's config, and start testing at `Low` power.
 - D4 protects against short surges, not a wrong supply.
 - **Pi GPIO is 3.3 V only.** J2 is level-shifted for 5 V devices; J3 is on the 3.3 V bus. Reader signal lines must be 3.3 V.
 - GPIO8/9 (J8) and GPIO7 (GPS reset) are SPI0 pins, so keep SPI0 disabled.
@@ -393,7 +425,7 @@ Made for **stencil and hot plate**. All SMT parts are on top and the bottom is f
 3. Fit it on a Pi 4B and plug everything in. J4 and J6 should clear the USB jacks by about 3.5 mm. The plugs along the bottom edge are 0.4 mm apart, so check they go in side by side.
 4. Check J9's fit: pins in the holes, plug latching, and room in the enclosure.
 5. Run `i2cdetect -y 1`: the on-board RTC shows at 51, and a DS3231 at 68 (or UU once the driver has it).
-6. With both readers running from J7 and J8, measure the voltage at header pins 2 and 6. It should stay above 4.8 V. Feel J9 and Q3 after 10 minutes: warm is fine, too hot to touch isn't.
+6. Check each reader harness as described in **Reader harness notes** before it goes near a Pi. With both readers running from J7 and J8, measure the voltage at header pins 2 and 6. It should stay above 4.8 V. Feel J9 and Q3 after 10 minutes: warm is fine, too hot to touch isn't.
 7. Do the RTC setup (options 1 and 2) and the 10-minute power-off test. Then leave it off for 5 days and check the drift.
 8. With the antenna in open sky, check for a fix. **Then repeat with both RFID readers transmitting at full power.** This is the main thing the design can't prove on paper.
 9. With a PWM fan on J5, check that it changes speed and runs quietly. The test commands are in [PWM fan on pin 12](https://github.com/PikaTimer/PikaReader4Pi/wiki/Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
