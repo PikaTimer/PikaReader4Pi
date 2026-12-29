@@ -35,7 +35,7 @@ There is no build system, test suite, linter config, or requirements file.
 - `wiki/`: the source of the GitHub wiki. `.github/workflows/publish-wiki.yml` mirrors it to the wiki on every push to `main` (or by hand, with a dry-run option), so a page missing from `wiki/` is deleted from the wiki and web-editor edits are overwritten. The action is pinned by SHA to github-wiki-action v5.0.6; never use v5.0.5 (it could wipe the wiki).
 - `assets/`: the custom HAT's design files (v3.2, not built yet; no earlier version was ever built, so don't document any). `assets/README.md` is the only full HAT document; the wiki's GPIO Wiring page summarises it. The wiki keeps its own copies of the two board renders in `wiki/images/`, so update both when the design changes.
   - The bare board has three build options, each with its own folder in the assembly package zip: 1 `full` (GPS and RTC on the board), 2 `with-Adafruit-GPS-HAT` (RTC on the board) and 3 `connectors-only`. In the docs they are "build option 1/2/3", so they aren't confused with the GPIO Wiring page's Options A/B/C. In `setup.sh` they are `lc76g` + `rv3032`, `adafruit` + `rv3032` and `adafruit` + `ds3231`; it has no build option question.
-  - `assets/README.md` started as the designer's generated `README.md` (in the KiCad zip; also delivered as "design notes"), but it differs on purpose: the chrony, gpsd, udev and fan overlay settings match `setup.sh`, and `config.txt` comments are on their own lines. For a new design drop, diff the generated README in the old and new KiCad zips (the old one is in git history) and merge those changes, without its version history; never copy it over. Check that the assembly package zip was updated too.
+  - `assets/README.md` started as the designer's generated `README.md` (in the KiCad zip; also delivered as "design notes"), but it differs on purpose: the chrony, gpsd, udev and fan overlay settings match `setup.sh`, the reader harness notes for J7/J8 are rewritten (the designer's version wired EN to modules that put 5 V on it), and `config.txt` comments are on their own lines. For a new design drop, diff the generated README in the old and new KiCad zips (the old one is in git history) and merge those changes, without its version history; never copy it over. Check that the assembly package zip was updated too.
 - `LCD2004.py`: vendor (SunFounder) HD44780-over-I2C driver, reworked to batch each write into one I2C transaction with no per-nibble sleeps. It also adds `create_char()`, `set_cursor()`, `write_chars()`, `write_runs()` and `resync()`. It is **not thread-safe**; only the Display writer thread may call it.
 - `Battery.py`, `INA237.py`, `Mercury.py` are untracked scratch/prototype scripts that the app does not import:
   - `Battery.py` and `INA237.py` are standalone INA237 diagnostics. The production INA237 logic is in `PikaReader4Pi.py`.
@@ -93,7 +93,7 @@ There is no build system, test suite, linter config, or requirements file.
    - `load_config(CONFIG)` (in `Config.py`) builds the defaults from `create_default_config()` and merges any missing tables/keys into the user's existing config file, keeping their comments (tomlkit). **To add a config option, add it to `create_default_config()` in `Config.py`.** Existing installs pick it up automatically on the next run.
 2. **GPIO** (`init_gpio()`): config pins are physical header pins, or BCM numbers if `GPIO.pin_numbering = "bcm"`. A bad pin is shown as "GPIO Error" on the LCD, followed by exit 1.
 3. **Time-sync wait**: `timesync_check()` runs at mid-second until the NTP stratum has been > 0 five times. Meanwhile the Display clock shows the date and time on row 2. `trigger_button.on_press = timecheck_abort` lets the trigger skip the wait.
-4. **Launch PikaReader**: `start_pikareader()` runs `subprocess.Popen(start_cmd)` in its own session (so `killpg` reaches the JVM), with output going to `PikaReader.console_log`. Then the `pikareader_supervisor` thread starts (see Threads). On exit, `shutting_down` is set under `pikareader_lock` (so no restart can race it), then `PikaReader.stop_cmd` runs (default `pkill java`).
+4. **Launch PikaReader**: `start_pikareader()` runs `subprocess.Popen(start_cmd)` in its own process group (so `killpg` reaches the JVM), with output going to `PikaReader.console_log`. Use `process_group=0`, not `start_new_session`: as a session leader, java would get a serial port as its controlling terminal, and a SIGHUP when a USB serial adapter is unplugged. Then the `pikareader_supervisor` thread starts (see Threads). On exit, `shutting_down` is set under `pikareader_lock` (so no restart can race it), then `PikaReader.stop_cmd` runs (default `pkill java`).
 5. **Buttons** (`Button.on_press` handlers, which receive a `Press`):
    - `reading_button_pressed` decides what a press does from the reading state when the press begins.
      - While reading: `press.held_for(STOP_HOLD_SECS)` (2 s) stops the readers as soon as the hold is reached.
@@ -132,7 +132,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - Cols 0–7 (`battery_field()`) cycle every 10 s: `BAT:nnn%` (or `BAT:ERR`) for 6 s, `ETA:H:MM` for 2 s, then `P:<code>` for 2 s. The code is the first letter of each word of the profile name (`profile_code()`: "Split Side Panels" → `SSP`). A slot with nothing to show shows the battery text.
   - Sync indicator at col 11: `G` stratum 1/GPS, `N` network NTP, `L` local clock (stratum 8), `X` no sync, `?` unknown.
   - Clock `HH:MM:SS` in cols 12–19, owned by the Display writer.
-- Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (C=connected, X=disconnected, -=disabled). With exactly one reader, row 3 shows the reader profile's name instead.
+- Rows 2–3 while idle: per-reader status lines, `R1 READY ANT: CCX-` (`port_char()`: C=connected, X=disconnected, -=disabled, ?=anything else; a UART reader's port is `Unknown` until PikaReader has checked it). With exactly one reader, row 3 shows the reader profile's name instead.
 - Rows 2–3 while reading: two-row RSSI bar meters in cols 0–10 (`pwr_map()` maps RSSI −80..−45 onto 1–16 bars, blank below −80, using glyphs 0–7, `METER_GLYPHS`). Read count and last chip in cols 12–19.
 - `set_reading_status()` blanks rows 2–3 when the mode changes.
 
@@ -160,6 +160,15 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   3. Stage A: packages, the `pikareader` user, hostname/timezone, boot config, journaling, gpsd, RTC, NetworkManager.
   4. If a reboot is needed: the answers go to `/root/.pikareader-setup.state` (0600; it holds the wifi password) and the script to `/root/pikareader-setup.sh`, with a motd notice. The user runs `sudo bash /root/pikareader-setup.sh` after the reboot.
   5. Stage B: hardware checks, the chrony drop-in, then install (git clone, jar from the GitHub release, launcher, both configs, the systemd unit), then start and smoke-test.
+- Readers: `iv_reader_types` (count, type, module, connection) runs before `iv_network`, because only a network reader (IMPINJ, ZEBRA) needs a reader network. With none, `A_NET_MODE=none` and `A_READER_IF` is empty. `iv_reader_settings` (IP or antenna ports, power, region) runs after it.
+  - UART readers (TSL, THINGMAGIC, CHAFON; `is_serial`) are **experimental**: say so wherever users see them. Their answers are `A_READER_MODULE_n`, `A_READER_CONN_n` (`J8`, `J7` or `usb`), `A_READER_DEV_n` (USB only), `A_READER_EN_n`, `A_READER_PORTS_n` and `A_READER_MREGION_n`. Read them with `getv`, because older answers files don't have them.
+  - `uart_overlay` and `uart_dev` go from the connector and the Pi model to the overlay and device. Don't store the device: `/dev/ttyAMA4` is J8 on a Pi 4 but J7 on a Pi 5.
+  - **EN:** the `gpio=5|6=op,dh` line is written only for a TSL or MU914 whose enable pin is wired to EN. Never offer it for the other modules: the M7e and CF-E714 pull that pin up to 5 V. The rules are in `harness_note`, `assets/README.md` and the wiki (GPIO Wiring page): keep the three in step.
+  - Lines the user already has in `config.txt` outside our block aren't added again (`config_txt_has`).
+  - Every antenna port the user doesn't name is written as `Disabled`, and there's no default for a new module, because transmitting into an open port can damage it.
+  - `b_write_pikareader_config` rewrites `PikaReader.toml`, so `pr_reader` reads the settings that setup doesn't ask about (`Profiles`, `Baud`...) from the old file and carries them over, if the reader's index and type are the same.
+  - `b_check_serial_readers` asks PikaReader (`GET /config`, `GET /status`). Never open the port: PikaReader is using it.
+  - The manual steps are in the wiki (Prepping and Install-Configure-PikaReader pages) and `assets/README.md`: keep them in step.
 - GPS (`iv_gps`): `A_GPS_MODEL` is `adafruit` (shown as "Adafruit / PA1616D", 9600 baud) or `lc76g` ("Quectel LC76G", the HAT's on-board GPS, 115200 baud). Read it with `gps_model` / `gps_offset`, because answers saved by older versions don't have it.
   - `A_GPS_OFFSET` is chrony's NMEA offset, 0.200 or 0.100 by default. On a re-run `gps_current_offset` takes it from the chrony drop-in, so a hand-measured value is kept.
   - The LC76G's reset line is on GPIO 7. `gps_reset` uses it for recovery only: when `b_check_gps` hears nothing and the user picks "look again". Don't reset at boot (the GPS is already searching for satellites by then), and release the pin with `pn`, not `pu` (the module pulls it up to 1.8 V).
@@ -196,7 +205,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
   - `/etc/chrony/conf.d/pikareader.conf`
   - `/etc/default/gpsd`
   - `/etc/udev/rules.d/85-pikareader-rtc.rules` (hwclock `--hctosys` when the RTC module loads)
-  - the NM connections `readers`, `primary-dhcp`, `primary-static` and `pikareader-wifi`, with per-reader `/32` host routes at metric 50
+  - the NM connections `readers` (deleted if there is no network reader), `primary-dhcp`, `primary-static` and `pikareader-wifi`, with per-reader `/32` host routes at metric 50
   - the wifi dispatcher script
   - `/etc/cloud/cloud.cfg.d/99-pikareader.cfg`
 - Other NM connections on a managed port are set to `autoconnect no` (and backed up), never deleted. Files are backed up to `/opt/pikareader/backup/<timestamp>/` before they are edited.
@@ -205,6 +214,7 @@ Several threads write to fixed regions. Keep new output inside its region and pa
 ## Known open work
 
 See `TODO` and the `# Todo:` header in `PikaReader4Pi.py`. Items include:
+- Testing the UART readers (TSL, ThingMagic, Chafon on J7/J8 or a USB adapter) on hardware: nothing about them has been tried with a real module, Pi or HAT. `TODO-uart-readers.md` has the list.
 - Testing the 25 kHz fan overlays on hardware: `pwm-fan` on a Pi 4 and the patched copy on a Pi 5. So far they have only been applied to the shipped device trees with `fdtoverlay`.
 - PikaReader timestamps `/trigger` on receipt. If it ever accepts a press time, send `Press.time` converted to wall-clock time.
 - Confirming on hardware that driving the active buzzer HIGH at volume 100 (instead of PWM) is loud enough.

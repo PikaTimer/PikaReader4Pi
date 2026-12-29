@@ -8,6 +8,8 @@ a local [PikaReader](https://github.com/PikaTimer/PikaReader) instance
 * 20x4 LCD output for system and antenna power meter display
 * LED showing reading status
 * Display Support for up to two connected 4-port readers
+* Works with network readers (Impinj, Zebra) and, experimentally, with TSL, ThingMagic and Chafon
+  reader modules on the Pi's serial ports (see [GPIO Wiring](https://github.com/PikaTimer/PikaReader4Pi/wiki/GPIO-Wiring#uart-reader-modules))
 * Reader profile display and selection
 * Trigger button support
 * Active piezo buzzer for audible feedback

@@ -69,6 +69,28 @@ With no GPS or network, the time comes from the RTC. A second or two of drift af
 * If the log says `start_cmd returned straight away`, the launcher starts java in the background. Change it to `exec java ...` (see [Install / Configure PikaReader](Install-Configure-PikaReader)).
 * To investigate without automatic restarts, set `auto_restart = false` in `[PikaReader]`.
 
+## A UART reader doesn't connect
+This is for [UART reader modules](GPIO-Wiring#uart-reader-modules) (experimental). The LCD stays on `R1 Connecting...`. PikaReader's console log has the reason.
+* **The device isn't there** (`ls -l /dev/ttyAMA*` or `ls /dev/serial/by-id/`): check the `dtoverlay=` line in `/boot/firmware/config.txt`, and reboot after you change it. The names differ between a Pi 4 and a Pi 5: see [UART Reader Modules](Prepping-the-Raspberry-PI#uart-reader-modules).
+* **Permission denied**: add the user that runs PikaReader to the `dialout` group, then reboot.
+* **The Pi's pins are in the wrong mode**: `pinctrl get 8,9,12,13` must show `TXD` on GPIO 8 or 12 and `RXD` on GPIO 9 or 13, for the connector you use. If not, check that SPI is off (`sudo raspi-config nonint do_spi 1`) and that no other board uses the pins.
+* **The module doesn't answer**:
+  * TX and RX may be swapped: the module's TX goes to pin 1, and its RX to pin 2.
+  * It may be switched off by its enable pin. Check the [enable pin table](GPIO-Wiring#the-enable-pin). A harness made for an M6e keeps an M7e or a CF-E714 off, and the other way round.
+  * Measure 5 V at the module, not only at the converter.
+* **Unknown reader type**: PikaReader is too old. These modules need v1.0_rc2 or newer. Run `setup.sh` and pick "update".
+
+## A UART reader is connected but reads nothing
+* **ThingMagic**: without a region the module doesn't transmit, and PikaReader's log says so. Set `"Module Region"` (see [Install / Configure PikaReader](Install-Configure-PikaReader#uart-reader-modules-experimental)).
+* **TSL and Chafon**: check the region in the module with the maker's software.
+* Check that the ports with antennas aren't set to `Disabled`.
+* **Reading stops and starts**: the module may be too hot. PikaReader pauses for 30 seconds each time. Improve its cooling, or lower the power.
+
+## An antenna port shows `?`
+PikaReader doesn't know yet whether there is an antenna on that port. This is normal for a UART reader module just after it connects, and it changes to `C` once a tag is read on the port. Disable the ports you don't use: reading on an open port can damage the module.
+
+An antenna can also show `X` while it works. The ThingMagic M6e looks for a DC path to ground, which some antennas don't have. PikaReader still reads on that port.
+
 ## "PikaReader Not Responding" when pressing the button
 PikaReader isn't answering on its HTTP port. Check that it is running (`pgrep -a java`), that `port` in `[PikaReader]` matches PikaReader's port, and check its console log.
 

@@ -30,7 +30,7 @@ A Raspberry Pi 5 also works. PikaReader4Pi finds the Pi 5's GPIO chip automatica
 * DS3231 Based TCXO RTC | $15 | https://www.adafruit.com/product/4282
 * CR1220 coin cells for the GPS hat and the RTC (one each)
 
-### 2nd NIC for dedicated link to the RFID Reader:
+### 2nd NIC for dedicated link to the RFID Reader (network readers only):
 * USB Ethernet | $12 | https://www.amazon.com/dp/B00MYTSN18
 
 NOTICE: USB3 based adapters will jam the GPS signal. Ensure the adapter works with USB-2 ports and connect the adapter to the USB-2 ports on the Raspberry PI (not the blue ones)
@@ -99,7 +99,29 @@ For every build option you also need:
 ### Supported RFID Readers:
 * Impinj R420 | $variable | https://www.atlasrfidstore.com/impinj-speedway-revolution-r420-uhf-rfid-reader-4-port/
 
+Zebra FX7400, FX7500, FX9500, FX9600 and FXR90 readers also work.
+
 The LCD shows the status of up to two 4-port readers.
+
+### UART reader modules (experimental):
+PikaReader v1.0_rc2 and newer can use these modules on one of the Pi's serial ports, instead of a network reader. **None of them has been tested with a real module yet**, so only buy one if you want to help test.
+
+| Maker | Modules | Antenna connector |
+|---|---|---|
+| TSL | 3113, 3115, 3117, 3119, 3417, 3419 | MMCX (3117, 3417 and 3419) |
+| ThingMagic | M6e, M6e Micro, M6e Nano, M7e Pico, Deka, Hecto, Mega, Tera | Depends on the module and its carrier board: U.FL or the board's edge on an M7e |
+| Chafon | CF-E710, CF-E714, CF-E718, and maybe the MU914 | SMA (CF-E714) |
+
+You also need:
+* A pigtail from each of the module's antenna connectors to your antenna cable's connector
+* A harness from the module to J7 or J8, or to the same pins:
+  * a JST XHP-5 housing and contacts for the Pi's end
+  * for the ThingMagic M7e carrier boards: a Molex 51021-1500 housing with 63811-0300 contacts. The M6e, CF-E714 and MU914 use the same 15-pin layout, but check the connector before you order
+  * for the TSL modules: an 18-pin, 0.5 mm flex cable (Molex 0151660183 or 0152660183) and a breakout board for it
+* Without the custom HAT: 1 kΩ resistors for the signal wires
+* A 5 V converter that can supply the Pi and the modules, and a metal plate to cool them (see [Power Wiring](Power-Wiring#uart-reader-modules))
+
+A unit with only these modules doesn't need the PoE+ injector or the USB network adapter. See [GPIO Wiring](GPIO-Wiring#uart-reader-modules) for the wiring. **Read its enable pin table first.**
 
 ## Total Costs:
 * w/ R420 (Used: $750 ea): $1,100

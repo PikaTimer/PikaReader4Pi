@@ -12,14 +12,15 @@ curl -fsSL https://raw.githubusercontent.com/PikaTimer/PikaReader4Pi/main/setup.
 The installer asks about the unit and its hardware (hostname / unit ID, GPS, RTC, fan, battery, buttons, readers, networks and an optional [PikaRelay](https://github.com/PikaTimer/PikaRelay/) server), shows a summary of what it will do, and changes nothing until you type `yes`. It then:
 * turns on full data journaling for the root filesystem
 * sets up I2C, the GPS and PPS, the RTC and chrony
-* sets up the reader network, the optional DHCP-with-static-fallback, and wifi
+* turns on the serial ports for UART reader modules, if you have any (experimental)
+* sets up the reader network (if you have a network reader), the optional DHCP-with-static-fallback, and wifi
 * installs Java, PikaReader and PikaReader4Pi under `/opt/pikareader`
 * writes both config files
 * enables the `pikareader4pi` service
 
 If it needs a reboot part way through, it tells you to run `sudo bash /root/pikareader-setup.sh` afterwards to finish.
 
-To update the software or change the setup later, run `sudo bash /opt/pikareader/bin/setup.sh`. It gets the latest version of the installer first.
+To update the software or change the setup later, run `sudo bash /opt/pikareader/bin/setup.sh`. It gets the latest version of the installer first. To add or change a reader, pick "reconfigure": "update" doesn't change the readers or the serial ports. It keeps the reader settings it doesn't ask about, such as `Profiles`.
 
 **Units installed before v1.0.2:** the installer on these units doesn't update itself, so it misses newer setup steps. Run the `curl` command above once and pick "update". After that, use `sudo bash /opt/pikareader/bin/setup.sh` as usual.
 
@@ -234,9 +235,37 @@ echo 75 | sudo tee $FAN/pwm1
 
 **Older kernels** (no `/boot/firmware/overlays/pwm-fan.dtbo`): `dtoverlay=pwm-gpio-fan,fan_gpio=18` works on both models, but its 50 Hz signal can make a fan noisy or hard to control. If `setup.sh` had to use it, upgrade the Pi, run setup again and pick "update": it switches to the 25 kHz overlay.
 
+# UART Reader Modules
+Skip this section unless you have an RFID module on one of the Pi's serial ports (**experimental**, see [GPIO Wiring](GPIO-Wiring#uart-reader-modules)). `setup.sh` does these steps for you.
+
+1. Add the line for each connector you use to the end of `/boot/firmware/config.txt`, below an `[all]` line:
+
+   | Connector | Raspberry Pi 4 | Raspberry Pi 5 (not tested yet) |
+   |---|---|---|
+   | J8 (GPIO 8 and 9) | `dtoverlay=uart4` | `dtoverlay=uart3-pi5` |
+   | J7 (GPIO 12 and 13) | `dtoverlay=uart5` | `dtoverlay=uart4-pi5` |
+
+2. **Only if the module's enable pin is wired to EN** (a Chafon MU914, or a TSL module wired that way), also add `gpio=5=op,dh` for J8 or `gpio=6=op,dh` for J7. It switches the module on at boot.
+3. For J8, turn SPI off, because it uses the same pins: `sudo raspi-config nonint do_spi 1`
+4. Make sure the user that runs PikaReader is in the `dialout` group (check with `groups`): `sudo usermod -aG dialout pi`
+5. Reboot, and check that the device is there with `ls -l /dev/ttyAMA*`:
+
+   | Connector | Raspberry Pi 4 | Raspberry Pi 5 (not tested yet) |
+   |---|---|---|
+   | J8 | `/dev/ttyAMA4` | `/dev/ttyAMA3` |
+   | J7 | `/dev/ttyAMA5` | `/dev/ttyAMA4` |
+
+   `/dev/ttyAMA4` is J8 on a Pi 4 but J7 on a Pi 5, so change PikaReader's config if you move the SD card to the other model.
+
+A module on a USB serial adapter needs none of this except the `dialout` group. Use the adapter's name in `/dev/serial/by-id/`, which doesn't change between boots.
+
+PikaReader stamps the reads of these modules when they reach the Pi, so the Pi's clock must be right. Set up the time sync above.
+
 # Networking
 
 ## Reader Network Setup
+This is for network readers (Impinj and Zebra). If all your readers are [UART reader modules](#uart-reader-modules), you don't need a reader network or a USB network adapter: skip to [Network Tweaks](#network-tweaks).
+
 We highly recommend a dedicated USB network adapter for the readers, with all the readers on that connection. That way every unit's readers can use the exact same IP addresses without interfering with other PikaReader units on your network.
 
 **WARNING: A USB-3 connected network adapter will jam the GPS signal!** Do not plug a USB network adapter into either of the two USB-3 ports (the blue ones) on your Raspberry Pi. USB-3 has a nasty habit of spewing RF interference at the frequencies GPS uses, and it will quickly drown out any real GPS signal. Buy an adapter that works on the lower power of a USB-2 port, and plug it into a USB-2 port.
