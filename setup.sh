@@ -295,7 +295,6 @@ v_tz() {
     return 1
 }
 v_port()    { int_between "$1" 1024 65535 && return 0; note "Enter a port from 1024 to 65535 (PikaReader doesn't run as root)."; return 1; }
-v_days()    { int_between "$1" 1 36500 && return 0; note "Enter a number of days (1 or more)."; return 1; }
 v_volume()  { int_between "$1" 0 100 && return 0; note "Enter 0 to 100."; return 1; }
 v_readers() { int_between "$1" 1 8 && return 0; note "Enter 1 to 8."; return 1; }
 v_cells0()  { int_between "$1" 0 40 && return 0; note "Enter the number of cells in series (0 to give the label voltage instead)."; return 1; }
@@ -913,6 +912,8 @@ load_answers() {
     fi
     # shellcheck disable=SC1090
     source "$file"
+    # Older versions asked how many days of reads to keep. PikaReader has no such setting.
+    unset A_RETENTION
 }
 
 save_state() { save_answers "$STATE_FILE" y "$1"; }
@@ -1098,7 +1099,6 @@ iv_unit() {
         "Decimal|convert the EPC from hex (encoder converted the number to hex)" \
         "Hex|use the EPC as-is (encoder copied the digits straight in)"
     ask A_PORT "PikaReader web UI / API port" "${A_PORT:-8080}" v_port
-    ask A_RETENTION "Days of chip reads to keep" "${A_RETENTION:-180}" v_days
 }
 
 iv_gpio() {
@@ -1980,7 +1980,7 @@ synopsis() {
             bullet "Reader $i: $(getv "A_READER_TYPE_$i") at $(getv "A_READER_IP_$i"), power $(getv "A_READER_POWER_$i")"
         fi
     done
-    bullet "Region $A_REGION, gating $A_GATING, chip format $A_CHIP_FORMAT, web port $A_PORT, keep reads $A_RETENTION days"
+    bullet "Region $A_REGION, gating $A_GATING, chip format $A_CHIP_FORMAT, web port $A_PORT"
 
     say "${C_B}Time${C_0}"
     if [[ $A_GPS == y ]]; then
@@ -2787,10 +2787,10 @@ StatusFile = "$STATUS_FILE"
 # The web UI and API port.
 Port = $((10#$A_PORT))
 
+# Where tag reads are stored. PikaReader adds the read directory ("Path") on
+# the first run, from the -DDB setting in $LAUNCHER. Reads are kept until you
+# remove them on the web UI's Settings page.
 [DB]
-# Days of tag reads to keep. PikaReader adds the read directory ("Path") on
-# the first run, from the -DDB setting in $LAUNCHER.
-Retention = $((10#$A_RETENTION))
 
 # Send reads and status to a PikaRelay server every 5 seconds and take
 # commands (start, rewind, change profile) from it. Can also be set on the
