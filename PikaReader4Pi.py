@@ -608,9 +608,8 @@ def reading_button_pressed(press):
 
 
 def port_char(status):
-    if status == "Disconnected": return "X"
-    if status == "Disabled": return "-"
-    return "C"
+    # A UART reader's port is "Unknown" until PikaReader has something to go by
+    return {"Connected": "C", "Disconnected": "X", "Disabled": "-"}.get(status, "?")
 
 
 def handle_status(event):
@@ -800,8 +799,11 @@ def websocket_monitor():
 
 
 def start_pikareader(restart_note=None):
-    """Run start_cmd in its own session (so its whole process group can be killed) with its output in console_log.
-    A first start truncates the log. A restart appends to it after a banner, so the crash's output is kept."""
+    """Run start_cmd in its own process group (so all of it can be killed) with its output in console_log.
+    A first start truncates the log. A restart appends to it after a banner, so the crash's output is kept.
+
+    It isn't given its own session: java would lead it, so a reader's serial port would become its controlling
+    terminal, and unplugging a USB serial adapter would stop PikaReader with a SIGHUP."""
     log_path = CONFIG["PikaReader"]["console_log"]
     try:
         console = open(log_path, "w" if restart_note is None else "a")
@@ -815,7 +817,7 @@ def start_pikareader(restart_note=None):
     try:
         return subprocess.Popen(CONFIG["PikaReader"]["start_cmd"], shell=True,
                                 stdin=subprocess.DEVNULL, stdout=console, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                process_group=0)
     finally:
         if console is not subprocess.DEVNULL:
             console.close()  # PikaReader has its own copy
@@ -841,7 +843,7 @@ def exit_reason(rc):
 
 
 def pikareader_group_alive(proc):
-    """True while anything in PikaReader's process group (its session, from start_new_session) still runs."""
+    """True while anything in PikaReader's process group (see start_pikareader) still runs."""
     proc.poll()  # reap our own child, so its zombie doesn't count as alive
     try:
         os.killpg(proc.pid, 0)
