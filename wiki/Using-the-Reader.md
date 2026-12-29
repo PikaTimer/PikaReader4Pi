@@ -58,14 +58,15 @@ R2 READY ANT: CC--
   * **?**: unknown (the time-sync status could not be read)
 
 ### Reader Status (rows 2-3)
-The bottom two rows show the status of up to two connected 4-port readers.
+The bottom two rows show the status of up to two connected readers, with up to 4 ports each.
 
 **Idle (not reading):** one line per reader, "R1" or "R2" followed by its status:
 * `R1 Connecting...`: PikaReader is connecting to the reader.
-* `R1 READY ANT: CCX-`: the reader is ready, with one letter per antenna port:
+* `R1 READY ANT: CCX-`: the reader is ready, with one letter per antenna port (a reader module with one or two ports has only one or two letters):
     * **C**: antenna connected
     * **X**: antenna disconnected
     * **-**: port disabled
+    * **?**: not known yet. Only [UART reader modules](GPIO-Wiring#uart-reader-modules) show this, until PikaReader has checked the port or read a tag on it
 
 With only one reader, the bottom row shows the current reader profile's name.
 
@@ -74,7 +75,7 @@ With only one reader, the bottom row shows the current reader profile's name.
 R▃▁         R# 12345
 1██x-       01234567
 ```
-* **Power meters** (left): a two-row bar for each antenna port showing its read strength, from one line (weak, -80 dBm) to two full blocks (strong, -45 dBm or better). It is blank below -80 dBm. The bars follow a stacked "R1" label. With a second reader there is a stacked "R2" and a second set of bars. An `x` below a port means its antenna is disconnected. A `-` means the port is disabled or has no reads yet.
+* **Power meters** (left): a two-row bar for each antenna port showing its read strength, from one line (weak, -80 dBm) to two full blocks (strong, -45 dBm or better). It is blank below -80 dBm. The bars follow a stacked "R1" label. With a second reader there is a stacked "R2" and a second set of bars. An `x` below a port means its antenna is disconnected. A `-` means the port is disabled or has no reads yet. A port whose status isn't known yet is blank.
 * **Read count** (right, row 2): `R#` and the total number of reads, or `1M+` once there are more than 999,999.
 * **Last chip** (right, row 3): the first 8 characters of the last chip read, or "No Reads".
 

@@ -2,7 +2,7 @@
 
 [PikaReader](https://github.com/PikaTimer/PikaReader) is the Java application that talks to the RFID readers, stores the chip reads and serves them to the timing software. PikaReader4Pi is only the front panel. It starts PikaReader and talks to it over HTTP and a websocket on `localhost`.
 
-PikaReader4Pi needs **PikaReader 1.0 or newer**, because it uses PikaReader's reader profiles, status and trigger API.
+PikaReader4Pi needs **PikaReader 1.0 or newer**, because it uses PikaReader's reader profiles, status and trigger API. [UART reader modules](GPIO-Wiring#uart-reader-modules) need v1.0_rc2 or newer.
 
 The automated installer (see [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)) does all of this page for you:
 * It downloads the PikaReader release jar into `/opt/pikareader/lib`.
@@ -51,13 +51,46 @@ If the launcher returns straight away (java was put in the background), PikaRead
 
 ## 3. Configure PikaReader
 
-> **TODO:** PikaReader's own configuration (config file location and format), including:
-> * the reader IP addresses (192.0.2.10, .11, ... from [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI)) and antenna settings;
-> * the unit ID;
-> * the reader profiles;
-> * reading the battery status file.
+PikaReader's config file is `~/.PikaReader.toml`, in the home directory of the user that runs it. To keep it somewhere else, add `-DCONFIG=/path/to/PikaReader.toml` to the `java` line in the launcher, before `-jar` (`setup.sh` uses `/opt/pikareader/config/PikaReader.toml`). PikaReader writes a default file, with comments, the first time it runs.
 
-What PikaReader4Pi uses from PikaReader's settings:
+You can change the unit ID, the readers and other basic settings on PikaReader's Settings page, `http://<pi address>:8080/settings/`. Or stop PikaReader and edit the file:
+```toml
+UnitID = "PR4-04"
+StatusFile = "/tmp/pikareader.status"   # the battery level, from PikaReader4Pi
+
+[Reader]
+Region = "Auto"
+
+# A network reader: IMPINJ or ZEBRA
+[[Reader.Readers]]
+Index = 1
+Type = "IMPINJ"
+IP = "192.0.2.10"
+"Power Level" = "High"
+```
+Add a `[[Reader.Readers]]` section for each reader, with its own `Index`. The IP addresses are the ones from [Prepping the Raspberry Pi](Prepping-the-Raspberry-PI#reader-network-setup).
+
+PikaReader's [Gory Details](https://github.com/PikaTimer/PikaReader/blob/master/Gory%20Details.md) describe every reader setting, and how to write your own [reader profiles](https://github.com/PikaTimer/PikaReader/blob/master/Gory%20Details.md#reader-profiles).
+
+### UART reader modules (experimental)
+A [module on a serial port](GPIO-Wiring#uart-reader-modules) has a `Device` instead of an `IP`:
+```toml
+[[Reader.Readers]]
+Index = 1
+Type = "THINGMAGIC"             # or TSL, or CHAFON
+Device = "/dev/ttyAMA4"
+"Power Level" = "Low"
+"Antenna Config" = { 3 = "Disabled", 4 = "Disabled" }
+"Module Region" = "NA"          # THINGMAGIC only
+```
+* **`Device`**: see the table in [UART Reader Modules](Prepping-the-Raspberry-PI#uart-reader-modules). It depends on the connector and on the Pi model.
+* **`Power Level`**: start with `Low`, and test with your own antennas and tags before a race.
+* **`Antenna Config`**: disable every port without an antenna. Reading on an open port can damage the module.
+* **`Module Region`**: a ThingMagic module doesn't transmit until it has a region, and `Region = "Auto"` doesn't give it one. Use ThingMagic's names, such as `NA`, `EU3`, `EU4`, `AU` or `JP`. An M6e Nano in North America probably needs `NA2`. You can leave the setting out if a region is saved in the module. TSL and Chafon modules use the region that was set with the maker's software.
+
+See [UART (Serial) Reader Modules](https://github.com/PikaTimer/PikaReader/blob/master/Gory%20Details.md#uart-serial-reader-modules) in Gory Details for the other settings.
+
+### Settings that PikaReader4Pi depends on
 * **HTTP port**: PikaReader4Pi expects port 8080. If PikaReader uses another port, set `port` in the `[PikaReader]` table of `~/.PikaReader4Pi.cfg` to match.
 * **Unit ID**: shown at the top left of the LCD. Keep it short (e.g. `PR4-04`), because the IP address shares the line. The installer defaults it to the hostname in upper case.
 * **Reader profiles**: holding the start button while stopped steps through PikaReader's profiles in PikaReader's order. The LCD shows a short code made of the first letter of each word of the profile's name ("Split Side Panels" shows as `P:SSP`). Pick names that give distinct codes. You need at least two profiles for the profile button to be useful.

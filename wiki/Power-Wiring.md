@@ -10,7 +10,7 @@ This page covers the unit's basic electrical wiring: the battery, power switch, 
 3. Connect the battery negative terminal to the negative inputs of the 5v converter (VIN-) and the PoE+ injector (DC-).
 4. Connect the 5v positive to GPIO pin #2 on the Raspberry Pi, the anode of the Power LED (part of the on/off switch), and the positive lead of the 5v Fan.
 5. Connect the 5v negative (GND) to GPIO pin #6 on the Raspberry Pi, the cathode terminal of the Power LED, and the negative lead of the 5v Fan.
-6. Connect the PoE+ injector's PoE port to the RFID reader, and its data port to the USB Ethernet adapter. The adapter goes in one of the Pi's USB-2 ports.
+6. For a network reader, connect the PoE+ injector's PoE port to the RFID reader, and its data port to the USB Ethernet adapter. The adapter goes in one of the Pi's USB-2 ports. A unit that only has [UART reader modules](#uart-reader-modules) needs neither the injector nor the adapter.
 7. Connect the INA237's own power (3.3V) and I2C pins to the Pi, as described in [GPIO Wiring](GPIO-Wiring).
 
 The diagram's source is `images/power-wiring.svg` in this wiki. It is plain SVG, so it can be edited in any text editor.
@@ -35,7 +35,22 @@ J9 on the [custom PikaReader4Pi HAT](GPIO-Wiring#option-c-custom-pikareader4pi-h
 * **Polarity**: with the board seen from above and its GPIO header at the top, the **upper pin is +5V** and the lower pin is GND. Check it with a meter before you plug it in for the first time.
 * **Fuse**: the HAT has no fuse, so put one of 10 A or less in the +5v lead.
 * **Voltage**: use a 5.1-5.2V supply if you can, because a little is lost in the plug and the wires. **Never connect 12V**: a 12V lead with the same plug fits, and will damage the HAT and the Pi. Label the lead.
-* **Load**: the Pi needs up to 3 A. Readers powered from J7 or J8 add up to about 2 A each. A reader on PoE doesn't use this supply.
+* **Load**: the Pi needs up to 3 A. [UART reader modules](#uart-reader-modules) on J7 or J8 add up to 2.5 A each. A reader on PoE doesn't use this supply.
+
+## UART reader modules
+[UART reader modules](GPIO-Wiring#uart-reader-modules) (experimental) run from the 5v converter, not from the PoE+ injector: through J7 or J8 on the custom HAT, or with their own wires from the converter. Never power one from the Pi's GPIO header or from a USB serial adapter.
+
+| Module | Power at 5 V |
+|---|---|
+| TSL 311x, 341x | up to 2.0 A |
+| Chafon CF-E714 | 1.5 A typical, 2.5 A maximum |
+| ThingMagic M6e | about 1.5 A |
+| ThingMagic M7e Hecto / Mega / Tera | about 3.1 / 5.8 / 7.2 W; up to 11 W for a Tera with a badly matched antenna |
+
+* **Converter size**: allow 3 A for the Pi plus the maximum for each module. That is at least 35 W for two TSL modules, or 40 W for two CF-E714.
+* **M7e modules need a clean supply**: 5 V ±5 %, with less than 25 mV of ripple. ThingMagic says this is needed to avoid damaging the module. Check the converter's datasheet.
+* **Battery**: these modules raise the load on the 5v converter, which the INA237 measures like everything else.
+* **Heat**: fix the module's heat sink face to a metal plate, and check its temperature at full power before a race.
 
 ## Fan
 The fan's power comes straight from the 5v converter, as above, or from J5 if you use the custom HAT. PikaReader4Pi does not control the fan.

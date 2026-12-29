@@ -1,6 +1,6 @@
 # GPIO Wiring
 
-This page covers the connections between the Raspberry Pi's 40-pin GPIO header and the LCD, the INA237 battery monitor, the buttons, the reading LED, the buzzer and the fan's PWM wire. The battery and 5V power wiring are covered in [Power Wiring](Power-Wiring).
+This page covers the connections between the Raspberry Pi's 40-pin GPIO header and the LCD, the INA237 battery monitor, the buttons, the reading LED, the buzzer, the fan's PWM wire and any [UART reader modules](#uart-reader-modules). The battery and 5V power wiring are covered in [Power Wiring](Power-Wiring).
 
 It covers what goes on which pin first, then three ways to make the connections (see [Making the connections](#making-the-connections)).
 
@@ -12,6 +12,7 @@ It covers what goes on which pin first, then three ways to make the connections 
 * **Reading LED** (the LED in the start/stop button): LED + to pin 36, LED - to Ground. It lights while the readers are reading. The reference switch (Adafruit #560) has a built-in resistor whose value isn't published, and it works fine wired directly to the pin. **Check yours before you connect it to the Pi**, for example by measuring the LED current at 3.3V with a meter. A GPIO pin should not supply more than about 8 mA. If it draws more than that, or your switch has no built-in resistor, add a 220-330 Ω resistor in series with the LED.
 * **Buzzer** (active piezo, drawing no more than about 10 mA at 3.3V): + to pin 35, - to Ground.
 * **PWM fan** (4-wire fans only): the fan's PWM (control) wire to pin 12 (GPIO 18). The fan's power comes from the 5V converter.
+* **UART reader modules** (optional, experimental): RFID modules that connect to a serial port of the Pi. They have rules of their own: see [UART reader modules](#uart-reader-modules).
 
 ## Pin assignments
 Unused GPIO pins are not shown.
@@ -32,17 +33,17 @@ Unused GPIO pins are not shown.
 |           14 | —             | Ground        | Ground (GND)                   |                   |                |
 |           17 | —             | 3.3V Power    | 3.3V DC Power Output           | GPS, RTC and INA237 power on the custom HAT |  |
 |           20 | —             | Ground        | Ground (GND)                   |                   |                |
-|           21 | GPIO 9        | GPIO 9        | SPI0 MISO                      | /dev/ttyAMA4 (reserved) |          |
-|           24 | GPIO 8        | GPIO 8        | SPI0 CE0_N                     | /dev/ttyAMA4 (reserved) |          |
+|           21 | GPIO 9        | GPIO 9        | SPI0 MISO                      | UART reader on J8 (Pi RX) |        |
+|           24 | GPIO 8        | GPIO 8        | SPI0 CE0_N                     | UART reader on J8 (Pi TX) |        |
 |           25 | —             | Ground        | Ground (GND)                   |                   |                |
 |           26 | GPIO 7        | GPIO 7        | SPI0 CE1_N                     | GPS reset, for recovery (only the custom HAT's on-board GPS) | |
 |           27 | —             | ID_SD         | EEPROM Data (Reserved)         |                   |                |
 |           28 | —             | ID_SC         | EEPROM Clock (Reserved)        |                   |                |
-|           29 | GPIO 5        | GPIO 5        | General Purpose I/O            | Reader enable for ttyAMA4 (reserved) |  |
+|           29 | GPIO 5        | GPIO 5        | General Purpose I/O            | UART reader on J8: enable (few modules use it) |  |
 |           30 | —             | Ground        | Ground (GND)                   |                   |                |
-|           31 | GPIO 6        | GPIO 6        | General Purpose I/O            | Reader enable for ttyAMA5 (reserved) |  |
-|           32 | GPIO 12       | GPIO 12       | PWM0 / General Purpose         | /dev/ttyAMA5 (reserved) |          |
-|           33 | GPIO 13       | GPIO 13       | PWM1 / General Purpose         | /dev/ttyAMA5 (reserved) |          |
+|           31 | GPIO 6        | GPIO 6        | General Purpose I/O            | UART reader on J7: enable (few modules use it) |  |
+|           32 | GPIO 12       | GPIO 12       | PWM0 / General Purpose         | UART reader on J7 (Pi TX) |        |
+|           33 | GPIO 13       | GPIO 13       | PWM1 / General Purpose         | UART reader on J7 (Pi RX) |        |
 |           34 | —             | Ground        | Ground (GND)                   |                   |                |
 |           35 | GPIO 19       | GPIO 19       | SPI1 MISO / PWM1               | Buzzer            | `buzzer_pwm = 35` |
 |           36 | GPIO 16       | GPIO 16       | General Purpose I/O            | Reading LED       | `reading_led = 36` |
@@ -50,7 +51,7 @@ Unused GPIO pins are not shown.
 |           39 | —             | Ground        | Ground (GND)                   |                   |                |
 |           40 | GPIO 21       | GPIO 21       | General Purpose I/O            | Start/Stop Button | `start_button = 40` |
 
-GPIO 5, 6, 8, 9, 12 and 13 (ttyAMA4, ttyAMA5 and their enable lines) are reserved for future TTL based reader connectivity.
+GPIO 5, 6, 8, 9, 12 and 13 are only used by [UART reader modules](#uart-reader-modules). J7 and J8 are the custom HAT's names for the two connections, and this wiki uses them for hand wiring too. Keep these pins free if you might add a module later.
 
 ### Using different pins
 The pin assignments are set in the `[GPIO]` table of `~/.PikaReader4Pi.cfg` (see [Install / Configure PikaReader4Pi](Install-Configure-PikaReader4Pi)). By default they are **physical header pin numbers**, as in the "Physical Pin" column above. To use BCM GPIO numbers (the "Logical" column) instead, set `pin_numbering = "bcm"`. If a pin isn't a usable GPIO, the LCD shows "GPIO Error" and the reason, and PikaReader4Pi exits.
@@ -142,7 +143,7 @@ The PikaReader4Pi HAT is a 2-layer, standard size HAT for the Raspberry Pi 4B. I
 | J11 | Buzzer | + (pin 35) | GND | — | — |
 | J9 | 5V power input, **JST-VH**, up to 10 A with 16 AWG wire | +5V (upper) | GND (lower) | — | — |
 | J12 | u.FL socket for the GPS antenna (build option 1) | | | | |
-| J7, J8 | UART reader connectors, 5 pins (reserved for future TTL readers; pinout in the HAT's `README.md`) | | | | |
+| J8, J7 | [UART reader modules](#uart-reader-modules) 1 and 2 (experimental), 5 pins; **pin 5 is EN: leave it empty for most modules** | Pi RX, from the module's TX | Pi TX, to the module's RX | +5V | GND |
 
 Notes:
 * **J2 (LCD) is level-shifted**: its I2C lines run at 5V through two transistors, so the LCD backpack's own pull-up resistors can stay fitted. The Pi's I2C bus, the RTC and J3 (INA237) stay at 3.3V. Don't plug a device with pull-ups to 5V into J3; use J2 for that.
@@ -153,3 +154,43 @@ Notes:
 * **Stacking**: the HAT can go anywhere in a stack of boards, on 11 mm standoffs. J9 can be plugged in with a board on top, but its plug sticks out about 13 mm past the left edge, so leave room in the case. Boards that use SPI won't work with it, and other boards must keep off the pins it uses (listed in the HAT's `README.md`).
 * **Pi OS setup**: the on-board GPS (build option 1) uses the same pins and overlay as the Adafruit GPS HAT, but needs its own NMEA offset: see [Custom HAT GPS](Prepping-the-Raspberry-PI#custom-hat-gps-quectel-lc76g). The on-board RTC (build options 1 and 2) is a different chip from the PiRTC. It has its own overlay, and **its battery backup must be turned on once per board**: see [Custom HAT RTC](Prepping-the-Raspberry-PI#custom-hat-rtc-rv-3032). `setup.sh` does all of this if you give it the answers for your build option from the table above. Build option 3 uses the standard GPS HAT and PiRTC setup. For a PWM fan on J5, see [PWM fan on pin 12](Prepping-the-Raspberry-PI#pwm-fan-on-pin-12).
 * See the HAT's `README.md` for the parts list by feature, assembly order, GPS antenna options, and the reader connector pinouts.
+
+## UART reader modules
+PikaReader can use RFID reader modules that connect to a serial port (UART) of the Pi, instead of network readers or together with them. [Reference Parts List](Reference-Parts-List#uart-reader-modules-experimental) lists the modules.
+
+**This is experimental.** Neither the wiring below nor PikaReader's support for these modules has been tried with a real module yet. Both come from the makers' documents.
+
+| Signal | HAT connector pin | J8 | J7 |
+|---|---|---|---|
+| Pi RX, from the module's **TX** | 1 | GPIO 9 (pin 21) | GPIO 13 (pin 33) |
+| Pi TX, to the module's **RX** | 2 | GPIO 8 (pin 24) | GPIO 12 (pin 32) |
+| +5V | 3 | from the 5V converter | from the 5V converter |
+| GND | 4 | GND | GND |
+| EN (3.3V output) | 5 | GPIO 5 (pin 29) | GPIO 6 (pin 31) |
+
+### The enable pin
+**Get this right before you connect a module: the wrong wiring puts 5V on a Pi pin that only takes 3.3V.** Most modules leave EN (pin 5) empty:
+
+| Module | EN (pin 5) | In the harness |
+|---|---|---|
+| ThingMagic M7e (all) | **Empty** | Leave the module's RUN pin (14) open. It is pulled up to 5V inside the module |
+| Chafon CF-E714 | **Empty** | Leave the module's EN pin (14) open. It is pulled up to 5V inside the module |
+| ThingMagic M6e, full size | **Empty** | Tie the module's SHUTDOWN pin (14) to GND |
+| ThingMagic M6e Nano | **Empty** | Leave the module's ENABLE pin open |
+| TSL 311x, 341x | **Empty** (simplest) | Tie the module's ENABLE pin (5) to its supply pins (1-4). Or wire it to EN instead, **never both** |
+| Chafon MU914 | Wired | Module pin 14 to EN. Never tie it to 5V |
+
+* The HAT's [`README.md`](https://github.com/PikaTimer/PikaReader4Pi/blob/main/assets/README.md#reader-harness-notes-j7--j8) has the full pinouts and the connector part numbers. They apply to hand wiring too.
+* **Label every harness with its module.** The M6e, M7e, CF-E714 and MU914 share a 15-pin layout, so the harnesses look the same, but they aren't interchangeable.
+* **Test a new harness before it goes near the Pi:** power the module through it from a separate 5V supply, and measure the wires that go to the Pi. The module's TX, and EN if it is wired, must read 3.3V or less.
+* Some breakout boards shift the signals to 5V, such as SparkFun's M6e Nano board. Don't connect those to the Pi.
+* **Never read on an antenna port with no antenna.** It can damage the module. Disable the ports you don't use in PikaReader (`setup.sh` asks which ones you use).
+
+### Without the custom HAT (Options A and B)
+Wire the module to the same GPIO pins, following the table above. The HAT has some protection that you have to add yourself:
+* Put a **1 kΩ resistor in series** with each Pi RX wire, and with EN if you use it.
+* Take the module's 5V and GND **from the 5V converter**, not from the GPIO header. Modules draw up to 2.5 A (see [Power Wiring](Power-Wiring#uart-reader-modules)). Connect the module's GND to the Pi's GND too.
+
+You can also connect a module through a USB serial adapter. Its signals must be 3.3V, and the module still needs its power from the 5V converter.
+
+The Pi's serial ports have to be turned on. `setup.sh` does that, or see [UART Reader Modules](Prepping-the-Raspberry-PI#uart-reader-modules).

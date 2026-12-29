@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 #
 # Copyright (C) 2026 John Garner <segfaultcoredump@gmail.com>
@@ -296,7 +295,6 @@ v_tz() {
     return 1
 }
 v_port()    { int_between "$1" 1024 65535 && return 0; note "Enter a port from 1024 to 65535 (PikaReader doesn't run as root)."; return 1; }
-v_days()    { int_between "$1" 1 36500 && return 0; note "Enter a number of days (1 or more)."; return 1; }
 v_volume()  { int_between "$1" 0 100 && return 0; note "Enter 0 to 100."; return 1; }
 v_readers() { int_between "$1" 1 8 && return 0; note "Enter 1 to 8."; return 1; }
 v_cells0()  { int_between "$1" 0 40 && return 0; note "Enter the number of cells in series (0 to give the label voltage instead)."; return 1; }
@@ -338,6 +336,38 @@ v_psk() {
     if (( ${#1} >= 8 && ${#1} <= 63 )); then return 0; fi
     note "A WPA password is 8 to 63 characters."
     return 1
+}
+# The antenna ports in use, e.g. "1 2" (MAX_PORT is the last port the module can have)
+v_ports() {
+    local x
+    if [[ -n $1 ]]; then
+        for x in ${1//,/ }; do
+            if ! int_between "$x" 1 "$MAX_PORT"; then x=bad; break; fi
+        done
+        if [[ ${x:-bad} != bad ]]; then return 0; fi
+    fi
+    note "Enter the port numbers (1 to $MAX_PORT) that have an antenna, separated by spaces, e.g. 1 2"
+    return 1
+}
+# The region names PikaReader takes for "Module Region" (they are ThingMagic's own)
+MODULE_REGIONS=" NA NA2 NA3 NA4 EU EU2 EU3 EU4 AU NZ JP JP2 JP3 KR KR2 IN PRC PRC2 IS IS2 MY ID PH TW MO RU SG VN TH AR HK BD OPEN "
+v_module_region() {
+    if [[ ${1,,} == saved || ( $1 =~ ^[A-Za-z0-9]+$ && $MODULE_REGIONS == *" ${1^^} "* ) ]]; then return 0; fi
+    note "Enter 'saved', or one of:$MODULE_REGIONS"
+    return 1
+}
+# A serial device for reader CUR_READER
+v_device() {
+    local j
+    if [[ ! $1 =~ ^/dev/[A-Za-z0-9][A-Za-z0-9._:,+@/-]*$ || $1 == */../* ]]; then
+        note "Enter a serial device, e.g. /dev/serial/by-id/usb-FTDI_... or /dev/ttyUSB0."
+        return 1
+    fi
+    if [[ $A_GPS == y && ( $1 == /dev/serial0 || $1 == /dev/ttyAMA0 || $1 == /dev/ttyS0 ) ]]; then note "That is the GPS's port."; return 1; fi
+    for (( j = 1; j < CUR_READER; j++ )); do
+        if is_serial "$j" && [[ $1 == "$(reader_dev "$j")" ]]; then note "Reader $j already uses $1."; return 1; fi
+    done
+    return 0
 }
 v_jar_src() {
     if [[ $1 =~ ^https?:// ]]; then return 0; fi
@@ -609,10 +639,135 @@ nm_retire_others() {
 reader_routes() {
     local i ip out=''
     for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        if is_serial "$i"; then continue; fi
         ip=$(getv "A_READER_IP_$i")
         out+=${out:+, }"$ip/32 0.0.0.0 $READER_ROUTE_METRIC"
     done
     printf '%s' "$out"
+}
+
+########################################################################################
+# Readers on a serial port (PikaReader's UART reader modules, experimental)
+#
+# Answers for reader i: A_READER_CONN_i is J8 or J7 (the HAT's connectors, or the same pins wired by
+# hand) or usb, A_READER_DEV_i the device of a USB adapter, A_READER_MODULE_i which module it is,
+# A_READER_EN_i whether the connector's EN pin is wired, A_READER_PORTS_i the antenna ports in use and
+# A_READER_MREGION_i a ThingMagic's region. Answers from older versions don't have them: use getv.
+
+is_serial_type() { case $1 in TSL|THINGMAGIC|CHAFON) return 0 ;; esac; return 1; }
+is_serial()      { is_serial_type "$(getv "A_READER_TYPE_$1" IMPINJ)"; }
+
+has_net_reader() {
+    local i
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do if ! is_serial "$i"; then return 0; fi; done
+    return 1
+}
+has_serial_reader() {
+    local i
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do if is_serial "$i"; then return 0; fi; done
+    return 1
+}
+
+# conn_reader J8|J7 [LAST]: the number of the reader on that connector (looking at readers 1 to LAST)
+conn_reader() {
+    local i
+    for (( i = 1; i <= ${2:-$A_READER_COUNT}; i++ )); do
+        if is_serial "$i" && [[ $(getv "A_READER_CONN_$i") == "$1" ]]; then echo "$i"; return 0; fi
+    done
+}
+
+# The connectors' overlay and device depend on the Pi: /dev/ttyAMA4 is J8 on a Pi 4, but J7 on a Pi 5
+uart_overlay() {
+    case $PI_GEN-$1 in 4-J8) echo uart4 ;; 4-J7) echo uart5 ;; 5-J8) echo uart3-pi5 ;; 5-J7) echo uart4-pi5 ;; esac
+}
+uart_dev() {
+    case $PI_GEN-$1 in 4-J8|5-J7) echo /dev/ttyAMA4 ;; 4-J7) echo /dev/ttyAMA5 ;; 5-J8) echo /dev/ttyAMA3 ;; esac
+}
+uart_gpios()   { if [[ $1 == J8 ]]; then echo "8 9"; else echo "12 13"; fi; }
+uart_en_gpio() { if [[ $1 == J8 ]]; then echo 5; else echo 6; fi; }
+
+reader_dev() {
+    local conn
+    conn=$(getv "A_READER_CONN_$1")
+    if [[ $conn == usb ]]; then getv "A_READER_DEV_$1"; else uart_dev "$conn"; fi
+}
+reader_en() { is_serial "$1" && [[ $(getv "A_READER_CONN_$1") != usb && $(getv "A_READER_EN_$1" n) == y ]]; }
+
+# A reader on J8 or J7 whose serial port isn't there yet: its overlay needs a reboot
+uart_missing() {
+    local c
+    for c in J8 J7; do
+        if [[ -n $(conn_reader "$c") && ! -e $(uart_dev "$c") ]]; then return 0; fi
+    done
+    return 1
+}
+
+# gpio_user GPIO: the button, LED or buzzer on one of the reader connectors' pins (BCM number), if any
+gpio_user() {
+    local -A header=([5]=29 [6]=31 [8]=24 [9]=21 [12]=32 [13]=33)
+    local pin=$1 x
+    if [[ $A_PIN_NUMBERING == board ]]; then pin=${header[$1]}; fi
+    for x in "START|start/stop button" "TRIGGER|trigger button" "LED|reading LED" "BUZZER|buzzer"; do
+        if (( 10#$(getv "A_PIN_${x%%|*}" 0) == pin )); then echo "${x#*|}"; return 0; fi
+    done
+}
+
+# SPI uses J8's pins
+spi_on() { [[ $(raspi-config nonint get_spi 2>/dev/null || true) == 0 ]]; }
+
+# How many antenna ports to ask about. The CF-E718 is the only module with more than 4.
+reader_max_port() { if [[ $(getv "A_READER_TYPE_$1")-$(getv "A_READER_MODULE_$1") == CHAFON-other ]]; then echo 8; else echo 4; fi; }
+
+# pr_reader WHAT INDEX TYPE [MAX-PORT]: a reader's settings in the current PikaReader config, if that
+# reader still has the same type. Prints nothing if it doesn't, or if there's no readable config.
+#   ports    the antenna ports that aren't disabled, if any are
+#   region   its "Module Region"
+#   extras   the settings setup doesn't ask about (Profiles, Baud, TLS...), as TOML lines
+#   general  the same for the [Reader] section itself (INDEX and TYPE don't matter)
+pr_reader() {
+    [[ -r $PR_CONFIG ]] || return 0
+    python3 -I - "$PR_CONFIG" "$@" <<'PY' 2>/dev/null || true
+import json, re, sys, tomllib
+path, what, index, kind = sys.argv[1:5]
+with open(path, "rb") as f:
+    section = tomllib.load(f).get("Reader", {})
+
+def key(k):
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+
+def value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{key(k)} = {value(x)}" for k, x in v.items()) + " }" if v else "{}"
+    if isinstance(v, list):
+        return "[" + ", ".join(value(x) for x in v) + "]"
+    return str(v)
+
+if what == "general":
+    reader, asked = section, {"Region", "Gating Style", "Readers"}
+else:
+    reader = next((r for r in section.get("Readers", []) if str(r.get("Index")) == index and r.get("Type") == kind), None)
+    if reader is None:
+        sys.exit(0)
+    asked = {"Index", "Type", "IP", "Device", "Power Level"}
+    if kind in ("TSL", "THINGMAGIC", "CHAFON"):
+        asked |= {"Antenna Config", "Module Region"}
+
+if what == "ports":
+    if "Antenna Config" not in reader:
+        sys.exit(0)
+    off = {k.strip() for k, v in reader.get("Antenna Config", {}).items() if str(v).lower().startswith("disable")}
+    print(*[n for n in range(1, int(sys.argv[5]) + 1) if str(n) not in off])
+elif what == "region":
+    print(reader.get("Module Region", ""))
+else:
+    for k, v in reader.items():
+        if k not in asked:
+            print(f"{key(k)} = {value(v)}")
+PY
 }
 
 ########################################################################################
@@ -662,6 +817,20 @@ config_txt_block() {
         cat "$tmp" >"$CONFIG_TXT"   # cat, not mv: keeps the file on the FAT boot partition as it is
     fi
     rm -f "$tmp"
+}
+
+# config_txt_has LINE: LINE (or LINE with more parameters) is in config.txt outside our own block, and
+# applies to this Pi. Someone who set the hardware up by hand has it there already.
+config_txt_has() {
+    awk -v b="$MARK_BEGIN" -v e="$MARK_END" -v want="$1" -v pi="[pi$PI_GEN]" '
+        BEGIN   { on = 1 }
+                { sub(/[ \t\r]+$/, "") }
+        $0 == b { skip = 1 }
+        $0 == e { skip = 0; next }
+        skip    { next }
+        /^\[/   { on = ($0 == "[all]" || $0 == pi); next }
+        on && ($0 == want || index($0, want ",") == 1) { found = 1 }
+        END     { exit !found }' "$CONFIG_TXT"
 }
 
 # toml_str VALUE: VALUE as a TOML basic string (the values are printable ASCII, so only \ and " need escaping)
@@ -724,7 +893,8 @@ save_answers() {
         if [[ -n $stage ]]; then printf 'STAGE=%q\n' "$stage"; fi
         for v in "${!A_@}"; do
             if [[ $secrets == n && ( $v == A_WIFI_PSK || $v == A_RELAY_SECRET ) ]]; then continue; fi
-            if [[ $v =~ ^A_READER_(TYPE|IP|POWER)_([0-9]+)$ ]] && (( BASH_REMATCH[2] > ${A_READER_COUNT:-0} )); then continue; fi
+            # Answers about readers that are gone
+            if [[ $v =~ ^A_READER_[A-Z]+_([0-9]+)$ ]] && (( BASH_REMATCH[1] > ${A_READER_COUNT:-0} )); then continue; fi
             printf '%s=%q\n' "$v" "${!v}"
         done
     } >"$tmp"
@@ -742,6 +912,8 @@ load_answers() {
     fi
     # shellcheck disable=SC1090
     source "$file"
+    # Older versions asked how many days of reads to keep. PikaReader has no such setting.
+    unset A_RETENTION
 }
 
 save_state() { save_answers "$STATE_FILE" y "$1"; }
@@ -927,7 +1099,6 @@ iv_unit() {
         "Decimal|convert the EPC from hex (encoder converted the number to hex)" \
         "Hex|use the EPC as-is (encoder copied the digits straight in)"
     ask A_PORT "PikaReader web UI / API port" "${A_PORT:-8080}" v_port
-    ask A_RETENTION "Days of chip reads to keep" "${A_RETENTION:-180}" v_days
 }
 
 iv_gpio() {
@@ -1092,10 +1263,19 @@ iv_network() {
     say "We recommend a dedicated USB network adapter (in a USB-2 port) for the readers, with every"
     say "reader on it. Each unit's readers can then use the same addresses (192.0.2.10, .11, ...)"
     say "without clashing with other units or the timing network."
-    ask_choice A_NET_MODE "How are the readers connected?" "${A_NET_MODE:-dedicated}" \
+    local def=${A_NET_MODE:-dedicated}
+    if [[ $def == none ]]; then def=dedicated; fi
+    ask_choice A_NET_MODE "How are the readers connected?" "$def" \
         "dedicated|their own USB network adapter (recommended)" \
         "shared|the Pi's onboard network port, shared with the timing network (not recommended)"
     if [[ $A_NET_MODE == dedicated ]]; then iv_net_dedicated; else iv_net_shared; fi
+}
+
+# Every reader is on a serial port, so the only network is the main one
+iv_no_reader_network() {
+    A_NET_MODE=none A_READER_IF=''
+    scan_nics
+    iv_primary
 }
 
 v_reader_cidr() {
@@ -1238,7 +1418,7 @@ v_fallback_cidr() {
         note "Enter an address with its prefix, e.g. 192.168.1.250/24."
         return 1
     fi
-    if pyip overlap "$norm" "$A_READER_CIDR"; then
+    if [[ $A_NET_MODE != none ]] && pyip overlap "$norm" "$A_READER_CIDR"; then
         note "$norm overlaps the reader network ($A_READER_CIDR)."
         return 1
     fi
@@ -1252,7 +1432,7 @@ iv_primary() {
     cands=()
     for n in "${WIRED_IFS[@]}"; do if [[ $n != "$A_READER_IF" ]]; then cands+=("$n"); fi; done
     if (( ${#cands[@]} == 0 )); then
-        note "There is no other wired port, so the main network is left as it is."
+        note "There is no ${A_READER_IF:+other }wired port, so the main network is left as it is."
         A_PRIMARY_IF='' A_PRIMARY_MODE=keep
         return 0
     fi
@@ -1297,40 +1477,228 @@ v_reader_ip() {
     if [[ $1 == "$(pyip addr "$A_READER_CIDR")" ]]; then note "That is the Pi's own address."; return 1; fi
     if [[ -n ${A_PRIMARY_GW:-} && $A_NET_MODE == shared && $1 == "$A_PRIMARY_GW" ]]; then note "That is the gateway."; return 1; fi
     for (( j = 1; j < CUR_READER; j++ )); do
+        if is_serial "$j"; then continue; fi
         other=$(getv "A_READER_IP_$j")
         if [[ $1 == "$other" ]]; then note "Reader $j already uses $1."; return 1; fi
     done
     return 0
 }
 
-iv_readers() {
+iv_reader_types() {
     section "RFID readers"
     ask A_READER_COUNT "How many readers?" "${A_READER_COUNT:-1}" v_readers
     A_READER_COUNT=$((10#$A_READER_COUNT))
     if (( A_READER_COUNT > 2 )); then note "The LCD shows the status of the first two readers."; fi
-    if [[ $A_NET_MODE == dedicated ]]; then
-        say "Set each reader to its address below, with subnet mask $(python3 -I -c "import ipaddress,sys; print(ipaddress.IPv4Interface(sys.argv[1]).netmask)" "$A_READER_CIDR")"
-        note "and default router $(pyip addr "$A_READER_CIDR") (the Pi)."
-    else
-        note "Each reader needs a unique address on $(pyip netof "$A_READER_CIDR"), unused by anything else."
-    fi
-    local i def
+    local i was x
     for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        CUR_READER=$i
         say "${C_B}Reader $i${C_0}"
+        was=network
+        if is_serial "$i"; then was=$(getv "A_READER_TYPE_$i")-$(getv "A_READER_MODULE_$i"); fi
         ask_choice "A_READER_TYPE_$i" "Reader $i type" "$(getv "A_READER_TYPE_$i" IMPINJ)" \
             "IMPINJ|Impinj Speedway R220/R420, R700/R720" \
-            "ZEBRA|Zebra FX7400/FX7500/FX9500/FX9600/FXR90"
-        def=$(getv "A_READER_IP_$i")
-        if [[ -n $def ]] && ! pyip in "$def" "$A_READER_CIDR"; then def=''; fi
-        if [[ -z $def && $A_NET_MODE == dedicated ]]; then
-            def=$(pyip nth "$A_READER_CIDR" $((9 + i)) || true)
+            "ZEBRA|Zebra FX7400/FX7500/FX9500/FX9600/FXR90" \
+            "TSL|EXPERIMENTAL: TSL 3113/3115/3117/3119/3417/3419 module on a serial port" \
+            "THINGMAGIC|EXPERIMENTAL: ThingMagic M6e or M7e module on a serial port" \
+            "CHAFON|EXPERIMENTAL: Chafon CF-E710/CF-E714/CF-E718 or MU914 module on a serial port"
+        if is_serial "$i"; then
+            iv_reader_module "$i"
+            # The power, ports and region of another reader are no guide for this module
+            if [[ $was != "$(getv "A_READER_TYPE_$i")-$(getv "A_READER_MODULE_$i")" ]]; then
+                for x in IP POWER EN PORTS MREGION; do unset "A_READER_${x}_$i"; done
+            fi
+            iv_reader_connection "$i"
+        else
+            if [[ $was != network ]]; then unset "A_READER_POWER_$i"; fi
+            for x in MODULE CONN DEV EN PORTS MREGION; do unset "A_READER_${x}_$i"; done
         fi
-        CUR_READER=$i
-        ask "A_READER_IP_$i" "Reader $i IP address" "$def" v_reader_ip
-        ask_choice "A_READER_POWER_$i" "Reader $i power level" "$(getv "A_READER_POWER_$i" High)" Low Medium High Max
     done
+    if has_serial_reader; then
+        warn "PikaReader's support for reader modules on a serial port is EXPERIMENTAL."
+        note "It hasn't been tested with real modules. Test yours with your own antennas and tags before a race."
+    fi
+    if ! has_net_reader; then note "There are no network readers, so setup skips the reader network."; fi
+}
+
+iv_reader_module() {
+    local i=$1 var=A_READER_MODULE_$1
+    case $(getv "A_READER_TYPE_$i") in
+        THINGMAGIC)
+            ask_choice "$var" "Which ThingMagic module?" "$(getv "$var")" \
+                "m7e|M7e Pico, Deka, Hecto, Mega or Tera" "m6e|M6e, full size (15-pin connector)" \
+                "nano|M6e Nano" "other|another M6e, such as the M6e Micro" ;;
+        CHAFON)
+            ask_choice "$var" "Which Chafon module?" "$(getv "$var")" \
+                "cf-e714|CF-E714" "mu914|MU914" "other|CF-E710, CF-E718 or another module with the same protocol" ;;
+        *)  unset "$var" ;;
+    esac
+}
+
+iv_reader_connection() {
+    local i=$1 var=A_READER_CONN_$1 c p user free def=''
+    local -a opts=()
+    if (( PI_GEN == 4 || PI_GEN == 5 )); then
+        for c in J8 J7; do
+            free=y
+            if [[ -n $(conn_reader "$c" $((i - 1))) ]]; then continue; fi
+            for p in $(uart_gpios "$c"); do
+                user=$(gpio_user "$p")
+                if [[ -n $user ]]; then note "$c can't be used: the $user is on its GPIO $p."; free=n; fi
+            done
+            if [[ $free == y ]]; then opts+=("$c|the HAT's $c connector (GPIO $(uart_gpios "$c" | sed 's/ / and /')), or the same pins wired by hand"); fi
+        done
+    fi
+    opts+=("usb|a USB serial adapter with 3.3 V signals")
+    for c in "${opts[@]}"; do if [[ ${c%%|*} == "$(getv "$var")" ]]; then def=${c%%|*}; fi; done
+    ask_choice "$var" "How is reader $i connected?" "${def:-${opts[0]%%|*}}" "${opts[@]}"
+    if [[ $(getv "$var") == usb ]]; then iv_reader_usb "$i"; else unset "A_READER_DEV_$i"; fi
+}
+
+iv_reader_usb() {
+    local i=$1 var=A_READER_DEV_$1 d pick def
+    local -a opts
+    while :; do
+        opts=() def=''
+        for d in /dev/serial/by-id/*; do
+            if [[ -e $d ]] && v_device "$d" >/dev/null; then opts+=("$d"); fi
+        done
+        if (( ${#opts[@]} == 0 )); then note "No free USB serial adapter found."; fi
+        for d in "${opts[@]}"; do if [[ $d == "$(getv "$var")" ]]; then def=$d; fi; done
+        ask_choice pick "Which adapter is reader $i on?" "${def:-${opts[0]:-rescan}}" "${opts[@]}" \
+            "rescan|I've plugged it in: look again" "type|type its device name"
+        case $pick in
+            rescan) sleep 1; continue ;;
+            type)   ask "$var" "Device (its name in /dev/serial/by-id doesn't change between boots)" "$(getv "$var")" v_device ;;
+            *)      printf -v "$var" '%s' "$pick" ;;
+        esac
+        break
+    done
+}
+
+# What the harness has to do with the module's enable pin. The wrong wiring can put 5 V on a Pi pin.
+# The same rules are in the HAT's README.md ("Reader harness notes").
+harness_note() {
+    local i=$1 conn en
+    conn=$(getv "A_READER_CONN_$i")
+    en=$(getv "A_READER_EN_$i" n)
+    case $(getv "A_READER_TYPE_$i")-$(getv "A_READER_MODULE_$i") in
+        THINGMAGIC-m7e|CHAFON-cf-e714)
+            note "Leave the module's enable pin (RUN or EN) open: it runs that way."
+            if [[ $conn != usb ]]; then
+                warn "Never wire it to pin 5 (EN) of $conn: the module puts 5 V on it, which can damage the Pi."
+            fi ;;
+        THINGMAGIC-m6e)
+            note "Tie the module's pin 14 (SHUTDOWN) to GND in the harness, or it stays off." ;;
+        THINGMAGIC-nano)
+            note "Leave the module's ENABLE pin open: it runs that way." ;;
+        THINGMAGIC-other|CHAFON-other)
+            note "Look up the module's enable pin in its guide, and set it in the harness." ;;
+        CHAFON-mu914)
+            note "The MU914 runs while its EN pin (14) is at 3.3 V. Never tie that pin to 5 V." ;;
+        TSL-*)
+            if [[ $en == y ]]; then
+                warn "Don't also tie the module's ENABLE pin to its supply: that would put 5 V on the Pi's pin."
+            else
+                note "Tie the module's ENABLE pin (5) to its +VDCIN pins (1-4) in the harness, or it stays off."
+            fi ;;
+    esac
+    if [[ $conn == usb ]]; then
+        note "The adapter's signals must be 3.3 V. Power the module from the 5 V converter, not from the adapter."
+    elif [[ $en != y ]]; then
+        note "Leave pin 5 (EN) of $conn empty."
+    fi
+}
+
+iv_serial_settings() {
+    local i=$1 conn type def user ports='' x
+    type=$(getv "A_READER_TYPE_$i")
+    conn=$(getv "A_READER_CONN_$i")
+    # Only these two can have their enable pin on a Pi GPIO
+    def=''
+    if [[ $conn != usb ]]; then
+        case $type-$(getv "A_READER_MODULE_$i") in TSL-*) def=n ;; CHAFON-mu914) def=y ;; esac
+    fi
+    if [[ -n $def ]]; then
+        user=$(gpio_user "$(uart_en_gpio "$conn")")
+        if [[ -n $user ]]; then
+            note "Pin 5 (EN) of $conn can't be used: the $user is on its GPIO $(uart_en_gpio "$conn")."
+            def=''
+        fi
+    fi
+    if [[ -n $def ]]; then
+        ask_yn "A_READER_EN_$i" "Is the module's enable pin wired to pin 5 (EN) of $conn?" "$(getv "A_READER_EN_$i" "$def")"
+    else
+        printf -v "A_READER_EN_$i" n
+    fi
+    harness_note "$i"
+
+    MAX_PORT=$(reader_max_port "$i")
+    note "Setup turns off the antenna ports you don't use. Never read on a port without an antenna: that can damage the module."
+    def=$(pr_reader ports "$i" "$type" "$MAX_PORT")
+    ask "A_READER_PORTS_$i" "Which ports of reader $i have an antenna (e.g. 1 2)?" "${def:-$(getv "A_READER_PORTS_$i")}" v_ports
+    for x in $(tr -s ', ' '\n' <<<"$(getv "A_READER_PORTS_$i")" | sort -nu); do ports+=${ports:+ }$((10#$x)); done
+    printf -v "A_READER_PORTS_$i" '%s' "$ports"
+    if [[ $type != THINGMAGIC ]]; then
+        note "PikaReader uses the region saved in the module. Set that with the maker's software if you haven't."
+    fi
+}
+
+# A ThingMagic module doesn't transmit without a region, and "Auto" doesn't give it one
+iv_module_region() {
+    local i=$1 region_changed=$2 var=A_READER_MREGION_$1 def=''
+    if [[ $region_changed == n ]]; then
+        def=$(pr_reader region "$i" THINGMAGIC)
+        def=${def:-$(getv "$var")}
+    fi
+    if [[ -z $def ]]; then
+        case $A_REGION in
+            fcc)     def=NA; if [[ $(getv "A_READER_MODULE_$i") == nano ]]; then def=NA2; fi ;;
+            etsi_lb) def=EU3 ;;
+            etsi_hb) def=EU4 ;;
+        esac
+    fi
+    say "ThingMagic modules don't transmit until they are given a region, by ThingMagic's name for it:"
+    note "NA (North America; probably NA2 for an M6e Nano), EU3 (Europe, 865-868 MHz), EU4 (Europe, 915-921 MHz),"
+    note "AU, NZ, JP, KR2 and so on. Or 'saved', if you have saved the region in the module."
+    ask "$var" "Region of the module on reader $i" "$def" v_module_region
+    if [[ ${!var,,} == saved ]]; then printf -v "$var" saved; else printf -v "$var" '%s' "${!var^^}"; fi
+}
+
+iv_reader_settings() {
+    section "Reader settings"
+    case $A_NET_MODE in
+        dedicated)
+            say "Set each network reader to its address below, with subnet mask $(python3 -I -c "import ipaddress,sys; print(ipaddress.IPv4Interface(sys.argv[1]).netmask)" "$A_READER_CIDR")"
+            note "and default router $(pyip addr "$A_READER_CIDR") (the Pi)." ;;
+        shared)
+            note "Each network reader needs a unique address on $(pyip netof "$A_READER_CIDR"), unused by anything else." ;;
+    esac
+    local i def prev_region changed=n
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        CUR_READER=$i
+        say "${C_B}Reader $i ($(getv "A_READER_TYPE_$i"))${C_0}"
+        if is_serial "$i"; then
+            iv_serial_settings "$i"
+            note "Start with Low power for the first tests."
+            def=Low
+        else
+            def=$(getv "A_READER_IP_$i")
+            if [[ -n $def ]] && ! pyip in "$def" "$A_READER_CIDR"; then def=''; fi
+            if [[ -z $def && $A_NET_MODE == dedicated ]]; then
+                def=$(pyip nth "$A_READER_CIDR" $((9 + i)) || true)
+            fi
+            ask "A_READER_IP_$i" "Reader $i IP address" "$def" v_reader_ip
+            def=High
+        fi
+        ask_choice "A_READER_POWER_$i" "Reader $i power level" "$(getv "A_READER_POWER_$i" "$def")" Low Medium High Max
+    done
+    prev_region=${A_REGION:-}
     ask_choice A_REGION "RFID region" "${A_REGION:-Auto}" \
         "Auto|use the region each reader reports" "fcc" "global_other" "etsi_lb" "etsi_hb" "japan"
+    if [[ $A_REGION != "$prev_region" ]]; then changed=y; fi
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        if [[ $(getv "A_READER_TYPE_$i") == THINGMAGIC ]]; then iv_module_region "$i" "$changed"; else unset "A_READER_MREGION_$i"; fi
+    done
     ask_choice A_GATING "How are repeat reads of a chip grouped?" "${A_GATING:-READER}" \
         "READER|per reader (default)" "BOX|for the whole unit" "ANTENNA|per antenna"
 }
@@ -1366,7 +1734,7 @@ iv_wifi() {
     else
         ask_secret A_WIFI_PSK "Password (not shown)" v_psk
     fi
-    if [[ $A_NET_MODE == dedicated && -n ${A_PRIMARY_IF:-} ]]; then
+    if [[ $A_NET_MODE != shared && -n ${A_PRIMARY_IF:-} ]]; then
         ask_yn A_WIFI_EXCLUSIVE "Turn wifi off while a network cable is plugged into $A_PRIMARY_IF?" "${A_WIFI_EXCLUSIVE:-y}"
     else
         A_WIFI_EXCLUSIVE=n
@@ -1504,8 +1872,9 @@ interview() {
     iv_battery
     iv_time
     iv_fan
-    iv_network
-    iv_readers
+    iv_reader_types
+    if has_net_reader; then iv_network; else iv_no_reader_network; fi
+    iv_reader_settings
     iv_wifi
     iv_relay
     iv_journal
@@ -1559,10 +1928,25 @@ synopsis() {
             esac ;;
         pi5) bullet "Fan on the Pi 5 fan connector (no setup)" ;;
     esac
+    local c en
+    for c in J8 J7; do
+        i=$(conn_reader "$c")
+        if [[ -z $i ]]; then continue; fi
+        en=''
+        if reader_en "$i"; then en="; gpio=$(uart_en_gpio "$c")=op,dh (its enable pin, high from boot)"; fi
+        bullet "Reader $i on $c: dtoverlay=$(uart_overlay "$c") ($(uart_dev "$c"))$en"
+    done
+    if [[ -n $(conn_reader J8) ]] && spi_on; then bullet "Turn SPI off: J8 uses its pins"; fi
 
     say "${C_B}Network${C_0}"
-    if [[ $A_NET_MODE == dedicated ]]; then
-        bullet "Readers on $A_READER_IF: connection 'readers', static $A_READER_CIDR, no gateway, IPv6 off"
+    if [[ $A_NET_MODE != shared ]]; then
+        if [[ $A_NET_MODE == dedicated ]]; then
+            bullet "Readers on $A_READER_IF: connection 'readers', static $A_READER_CIDR, no gateway, IPv6 off"
+        elif nm_exists readers; then
+            bullet "No reader network: delete the connection 'readers' that setup made before"
+        else
+            bullet "No reader network (there are no network readers)"
+        fi
         case $A_PRIMARY_MODE in
             fallback) bullet "$A_PRIMARY_IF: DHCP ('primary-dhcp', 20 s timeout), falling back to static $A_PRIMARY_CIDR${A_PRIMARY_GW:+ via $A_PRIMARY_GW}${A_PRIMARY_DNS:+, DNS $A_PRIMARY_DNS} ('primary-static')" ;;
             keep)     if [[ -n ${A_PRIMARY_IF:-} ]]; then bullet "$A_PRIMARY_IF: DHCP, as it is now"; fi ;;
@@ -1570,14 +1954,18 @@ synopsis() {
     else
         bullet "SHARED port $A_PRIMARY_IF: static $A_PRIMARY_CIDR${A_PRIMARY_GW:+ via $A_PRIMARY_GW}${A_PRIMARY_DNS:+, DNS $A_PRIMARY_DNS} (connection 'primary-static')"
     fi
-    bullet "Host routes (metric $READER_ROUTE_METRIC) so traffic to each reader always leaves on $A_READER_IF"
+    if [[ $A_NET_MODE != none ]]; then
+        bullet "Host routes (metric $READER_ROUTE_METRIC) so traffic to each network reader always leaves on $A_READER_IF"
+    fi
     if [[ $A_WIFI == y ]]; then
         bullet "Wifi on $WIFI_IF: country $A_WIFI_COUNTRY, network '$A_WIFI_SSID' (connection 'pikareader-wifi', password ********)"
         if [[ $A_WIFI_EXCLUSIVE == y ]]; then
             bullet "Wifi turns off while $A_PRIMARY_IF has a cable plugged in ($WIFI_DISPATCHER)"
         fi
     fi
-    bullet "Other connections on these ports stop auto-connecting (they are kept, and backed up)"
+    if [[ $A_NET_MODE != none || $A_PRIMARY_MODE == fallback ]]; then
+        bullet "Other connections on these ports stop auto-connecting (they are kept, and backed up)"
+    fi
     bullet "Boot without waiting for the network (NetworkManager-wait-online is masked)"
     if [[ $A_NET_MODE == shared || $A_PRIMARY_MODE == fallback ]]; then
         bullet "Changes to $A_PRIMARY_IF take effect at the reboot, so this SSH session isn't cut off"
@@ -1585,9 +1973,14 @@ synopsis() {
 
     say "${C_B}Readers${C_0}"
     for (( i = 1; i <= A_READER_COUNT; i++ )); do
-        bullet "Reader $i: $(getv "A_READER_TYPE_$i") at $(getv "A_READER_IP_$i"), power $(getv "A_READER_POWER_$i")"
+        if is_serial "$i"; then
+            bullet "Reader $i: $(getv "A_READER_TYPE_$i") (EXPERIMENTAL) on $(reader_dev "$i"), power $(getv "A_READER_POWER_$i"), antenna ports $(getv "A_READER_PORTS_$i")$(
+                [[ -z $(getv "A_READER_MREGION_$i") ]] || echo ", module region $(getv "A_READER_MREGION_$i")")"
+        else
+            bullet "Reader $i: $(getv "A_READER_TYPE_$i") at $(getv "A_READER_IP_$i"), power $(getv "A_READER_POWER_$i")"
+        fi
     done
-    bullet "Region $A_REGION, gating $A_GATING, chip format $A_CHIP_FORMAT, web port $A_PORT, keep reads $A_RETENTION days"
+    bullet "Region $A_REGION, gating $A_GATING, chip format $A_CHIP_FORMAT, web port $A_PORT"
 
     say "${C_B}Time${C_0}"
     if [[ $A_GPS == y ]]; then
@@ -1625,7 +2018,7 @@ synopsis() {
     bullet "Service $SERVICE (runs as $SVC_USER, starts at boot)"
     if [[ $A_BAT_LOG == y ]]; then bullet "Battery calibration log: $BASE/logs/battery.csv"; fi
 
-    if [[ $JOURNAL_ON == n && $A_JOURNAL == y ]] || [[ ! -e /dev/i2c-1 ]] ||
+    if [[ $JOURNAL_ON == n && $A_JOURNAL == y ]] || [[ ! -e /dev/i2c-1 ]] || uart_missing ||
        [[ $A_GPS == y && ! -e /dev/pps0 ]] || [[ $A_NET_MODE == shared || $A_PRIMARY_MODE == fallback ]]; then
         say ""
         say "${C_Y}A reboot will be needed part way through. Setup will tell you how to continue afterwards.${C_0}"
@@ -1768,6 +2161,25 @@ a_boot_config() {
         a_fan_overlay
         lines+=("# PWM fan, control wire on GPIO 18 (pin 12)" "dtoverlay=$FAN_OVERLAY")
     fi
+    local c i line
+    for c in J8 J7; do
+        i=$(conn_reader "$c")
+        if [[ -z $i ]]; then continue; fi
+        line="dtoverlay=$(uart_overlay "$c")"
+        if config_txt_has "$line"; then
+            note "$line (reader $i on $c) is in $CONFIG_TXT already"
+        else
+            lines+=("# Reader $i on $c: $(uart_dev "$c")" "$line")
+        fi
+        if reader_en "$i"; then
+            line="gpio=$(uart_en_gpio "$c")=op,dh"
+            if ! config_txt_has "$line"; then lines+=("# The enable pin of the reader on $c, high from boot" "$line"); fi
+        fi
+    done
+    if [[ -n $(conn_reader J8) ]] && spi_on; then
+        info "Turning off SPI (J8 uses its pins)"
+        raspi-config nonint do_spi 1
+    fi
     info "Updating the PikaReader4Pi block in $CONFIG_TXT"
     config_txt_block "${lines[@]}"
 }
@@ -1868,14 +2280,19 @@ a_network() {
     gw_props=(ipv4.gateway "${A_PRIMARY_GW:-}")
     dns_props=(ipv4.dns "${A_PRIMARY_DNS:-}")
 
-    if [[ $A_NET_MODE == dedicated ]]; then
-        nm_retire_others "$A_READER_IF" readers
-        nm_put readers ethernet connection.interface-name "$A_READER_IF" \
-            ipv4.method manual ipv4.addresses "$A_READER_CIDR" ipv4.gateway "" ipv4.never-default yes \
-            ipv4.routes "$routes" ipv6.method disabled \
-            connection.autoconnect yes connection.autoconnect-priority 50
-        if ! nmcli --wait 15 con up readers >/dev/null 2>&1; then
-            note "The reader network comes up when the readers are plugged in."
+    if [[ $A_NET_MODE != shared ]]; then
+        if [[ $A_NET_MODE == dedicated ]]; then
+            nm_retire_others "$A_READER_IF" readers
+            nm_put readers ethernet connection.interface-name "$A_READER_IF" \
+                ipv4.method manual ipv4.addresses "$A_READER_CIDR" ipv4.gateway "" ipv4.never-default yes \
+                ipv4.routes "$routes" ipv6.method disabled \
+                connection.autoconnect yes connection.autoconnect-priority 50
+            if ! nmcli --wait 15 con up readers >/dev/null 2>&1; then
+                note "The reader network comes up when the readers are plugged in."
+            fi
+        elif nm_exists readers; then
+            info "Deleting the connection 'readers': there are no network readers any more"
+            nmcli con delete readers >/dev/null
         fi
         case $A_PRIMARY_MODE in
             fallback)
@@ -1974,6 +2391,7 @@ stage_a() {
     if [[ $(boot_files_sum) != "$before" ]]; then REBOOT_NEEDED=y; fi
     if [[ ! -e /dev/i2c-1 ]]; then REBOOT_NEEDED=y; fi
     if [[ $A_GPS == y && ( ! -e /dev/serial0 || ! -e /dev/pps0 ) ]]; then REBOOT_NEEDED=y; fi
+    if uart_missing; then REBOOT_NEEDED=y; fi
 }
 
 ########################################################################################
@@ -2328,11 +2746,19 @@ EOF
 }
 
 b_write_pikareader_config() {
-    local i
+    local i type general x off
+    local -a extras=()
+    # Settings that setup doesn't ask about, from the config this one replaces
+    general=$(pr_reader general - -)
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        extras[i]=$(pr_reader extras "$i" "$(getv "A_READER_TYPE_$i")")
+        if [[ -n ${extras[i]} ]]; then info "Reader $i keeps its other settings: $(sed 's/ = .*//; s/"//g' <<<"${extras[i]}" | paste -sd, - | sed 's/,/, /g')"; fi
+    done
     {
         cat <<EOF
 # PikaReader config file. See PikaReader's README.md and "Gory Details.md" for every option.
 # $OUR_MARK; running setup.sh again rewrites it (the old one is kept in $BASE/backup).
+# Reader settings that setup.sh doesn't ask about, such as Profiles or Baud, are kept.
 # The basic settings and the readers can also be changed on the web UI's
 # Settings page (http://<this unit>:$A_PORT/settings/).
 # Stop PikaReader (sudo systemctl stop $SERVICE) before editing this file.
@@ -2361,10 +2787,10 @@ StatusFile = "$STATUS_FILE"
 # The web UI and API port.
 Port = $((10#$A_PORT))
 
+# Where tag reads are stored. PikaReader adds the read directory ("Path") on
+# the first run, from the -DDB setting in $LAUNCHER. Reads are kept until you
+# remove them on the web UI's Settings page.
 [DB]
-# Days of tag reads to keep. PikaReader adds the read directory ("Path") on
-# the first run, from the -DDB setting in $LAUNCHER.
-Retention = $((10#$A_RETENTION))
 
 # Send reads and status to a PikaRelay server every 5 seconds and take
 # commands (start, rewind, change profile) from it. Can also be set on the
@@ -2380,7 +2806,9 @@ Key = $(toml_str "${A_RELAY_KEY:-}")
 Secret = $(toml_str "${A_RELAY_SECRET:-}")
 
 # One [[Reader.Readers]] section per reader, each with a unique Index.
-# Type is IMPINJ or ZEBRA. Everything except Index, Type and IP is optional.
+# Type is IMPINJ or ZEBRA, with the reader's IP. Or, for an RFID module on a
+# serial port (experimental): TSL, THINGMAGIC or CHAFON, with its Device
+# instead of an IP. Everything except Index, Type and IP (or Device) is optional.
 [Reader]
 # "Auto" uses the region each reader reports. Or fcc, global_other, etsi_lb,
 # etsi_hb or japan.
@@ -2389,16 +2817,30 @@ Region = "$A_REGION"
 # How reads are de-duplicated: READER, BOX or ANTENNA.
 "Gating Style" = "$A_GATING"
 EOF
+        if [[ -n $general ]]; then printf '%s\n' "$general"; fi
         for (( i = 1; i <= A_READER_COUNT; i++ )); do
-            cat <<EOF
-
-[[Reader.Readers]]
-Index = $i
-Type = "$(getv "A_READER_TYPE_$i")"
-IP = "$(getv "A_READER_IP_$i")"
-# Low, Medium, High or Max.
-"Power Level" = "$(getv "A_READER_POWER_$i")"
-EOF
+            type=$(getv "A_READER_TYPE_$i")
+            printf '\n[[Reader.Readers]]\nIndex = %s\nType = "%s"\n' "$i" "$type"
+            if is_serial "$i"; then
+                printf 'Device = "%s"\n' "$(reader_dev "$i")"
+            else
+                printf 'IP = "%s"\n' "$(getv "A_READER_IP_$i")"
+            fi
+            printf '# Low, Medium, High or Max.\n"Power Level" = "%s"\n' "$(getv "A_READER_POWER_$i")"
+            if is_serial "$i"; then
+                off=''
+                for (( x = 1; x <= $(reader_max_port "$i"); x++ )); do
+                    if [[ " $(getv "A_READER_PORTS_$i") " != *" $x "* ]]; then off+="${off:+, }$x = \"Disabled\""; fi
+                done
+                if [[ -n $off ]]; then
+                    printf '# Ports without an antenna. Reading on one can damage the module.\n"Antenna Config" = { %s }\n' "$off"
+                fi
+                x=$(getv "A_READER_MREGION_$i")
+                if [[ $type == THINGMAGIC && -n $x && $x != saved ]]; then
+                    printf '# The module does not transmit without a region.\n"Module Region" = "%s"\n' "$x"
+                fi
+            fi
+            if [[ -n ${extras[i]} ]]; then printf '%s\n' "${extras[i]}"; fi
         done
     } | put_file "$PR_CONFIG" 640 "$SVC_USER:$SVC_USER"
     chmod 750 "$BASE/config"   # it can hold the PikaRelay secret (installs before this was 755)
@@ -2573,6 +3015,7 @@ b_check_readers() {
     local i ip dev
     section "Readers"
     for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        if is_serial "$i"; then continue; fi
         ip=$(getv "A_READER_IP_$i")
         dev=$(ip route get "$ip" 2>/dev/null | grep -o 'dev [^ ]*' | head -n1 | cut -d' ' -f2 || true)
         if [[ $dev != "$A_READER_IF" ]]; then
@@ -2582,6 +3025,56 @@ b_check_readers() {
             info "Reader $i ($ip) answers"
         else
             note "Reader $i ($ip) doesn't answer yet. Check that it's on, cabled, and set to $ip."
+        fi
+    done
+    if has_serial_reader; then b_check_serial_readers; fi
+}
+
+# Readers on a serial port. PikaReader has the port open, so ask PikaReader about them, and never open it here.
+b_check_serial_readers() {
+    local i type dev types connected='' t left url=http://localhost:$A_PORT
+    local -a todo=()
+    for (( i = 1; i <= A_READER_COUNT; i++ )); do
+        if ! is_serial "$i"; then continue; fi
+        dev=$(reader_dev "$i")
+        if [[ -e $dev ]]; then
+            todo+=("$i")
+        elif [[ $(getv "A_READER_CONN_$i") == usb ]]; then
+            warn "Reader $i: $dev isn't there. Is the USB serial adapter plugged in?"
+        else
+            warn "Reader $i: $dev isn't there. Check the line dtoverlay=$(uart_overlay "$(getv "A_READER_CONN_$i")") in $CONFIG_TXT."
+        fi
+    done
+    if (( ${#todo[@]} == 0 )); then return 0; fi
+    if ! curl -fsS -o /dev/null --max-time 5 "$url/status" 2>/dev/null; then
+        note "PikaReader isn't answering yet, so the readers on serial ports weren't checked."
+        return 0
+    fi
+    types=$(curl -fsS --max-time 5 "$url/config" 2>/dev/null |
+        python3 -I -c 'import json, sys; print(*json.load(sys.stdin).get("serialReaderTypes", []))' 2>/dev/null || true)
+    for i in "${todo[@]}"; do
+        type=$(getv "A_READER_TYPE_$i")
+        if [[ " $types " != *" $type "* ]]; then
+            warn "This PikaReader has no support for $type readers. It needs v1.0_rc2 or newer: run setup again and pick 'update'."
+            return 0
+        fi
+    done
+    info "Waiting for PikaReader to connect to the readers on serial ports (up to 40 s)"
+    for (( t = 0; t < 40; t += 4 )); do
+        connected=$(curl -fsS --max-time 5 "$url/status" 2>/dev/null |
+            python3 -I -c 'import json, sys; print(*[r.get("id") for r in json.load(sys.stdin).get("readers", []) if r.get("connected")])' 2>/dev/null || true)
+        left=n
+        for i in "${todo[@]}"; do if [[ " $connected " != *" $i "* ]]; then left=y; fi; done
+        if [[ $left == n ]]; then break; fi
+        sleep 4
+    done
+    for i in "${todo[@]}"; do
+        dev=$(reader_dev "$i")
+        if [[ " $connected " == *" $i "* ]]; then
+            info "Reader $i ($dev) is connected"
+        else
+            note "Reader $i ($dev) isn't connected yet. Check its power, its enable pin, and that TX and RX aren't swapped"
+            note "(see 'A UART reader doesn't connect' on the Troubleshooting wiki page)."
         fi
     done
 }
@@ -2628,6 +3121,9 @@ finish() {
     bullet "Update or change:    sudo bash $INSTALLED_SETUP"
     bullet "Setup log:           $LOG_FILE"
     if [[ -n $BACKUP_DIR ]]; then bullet "Backups of changed files: $BACKUP_DIR"; fi
+    if [[ -n ${A_READER_COUNT:-} ]] && has_serial_reader; then
+        warn "Readers on a serial port are EXPERIMENTAL. Test them with your own antennas and tags before a race."
+    fi
     if [[ ${A_GPS:-n} == y && -f $GPS_DOC ]]; then
         bullet "GPS offset guide:    $GPS_DOC"
         say ""
@@ -2723,7 +3219,7 @@ main() {
         case ${STAGE:-} in
             post-reboot)
                 section "Resuming setup after the reboot"
-                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), readers on $A_READER_IF ($A_NET_MODE), GPS: $( if [[ $A_GPS == y ]]; then gps_label; else echo none; fi ), RTC: $A_RTC"
+                bullet "Unit $A_UNIT_ID ($A_HOSTNAME), $( if [[ $A_NET_MODE == none ]]; then echo "no reader network"; else echo "readers on $A_READER_IF ($A_NET_MODE)"; fi ), GPS: $( if [[ $A_GPS == y ]]; then gps_label; else echo none; fi ), RTC: $A_RTC"
                 if ! confirm_word "Type yes to continue the setup:"; then say "Stopped. Run  sudo bash $STASH  when you're ready."; exit 0; fi
                 stage_b
                 return 0
@@ -2758,7 +3254,7 @@ main() {
         load_answers "$ANSWERS_FILE" || true
         ask_choice c "What would you like to do?" update \
             "update|update PikaReader and PikaReader4Pi; keep all the settings" \
-            "reconfigure|answer the setup questions again (the current answers are the defaults; configs are backed up)" \
+            "reconfigure|answer the setup questions again, e.g. to add a reader (the current answers are the defaults; configs are backed up)" \
             "quit|nothing"
         case $c in
             update)      if [[ $DRY_RUN == y ]]; then say "(dry run: stopping here)"; exit 0; fi; do_update; return 0 ;;

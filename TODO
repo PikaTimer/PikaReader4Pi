@@ -3,3 +3,5 @@ TODO:
 Fix beeper so it is actually audible at a race site
     Figure out how to make 100 actually loud by bypassing pwm
 
+Test PikaReader's UART readers (J7/J8) with real modules: see TODO-uart-readers.md
+
